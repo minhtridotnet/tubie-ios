@@ -2,6 +2,7 @@
 
 ## 0.5.8
 
+- Keep playback fallback state in a request object, avoiding escaped recursive blocks on older iOS runtimes.
 - Refresh playback client profiles and prefer direct compatible MP4 streams, with HLS, adaptive and resolver fallbacks. Retain the media client's User-Agent through the proxy.
 - Update the host test runner and allow package jobs to start independently of macOS runner availability.
 - First release maintained by minhtridotnet, with the new package and bundle identifier `com.minhtridotnet.tubie`.

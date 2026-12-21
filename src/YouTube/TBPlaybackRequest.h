@@ -1,0 +1,19 @@
+#import "TBPlayback.h"
+#import "TBPlayerClient.h"
+
+// Internal coordinator for one cancellable playback request.
+@interface TBPlaybackRequest : NSObject
++ (TBHTTPTask *)startVideo:(NSString *)videoId clients:(NSArray *)clients resolverURL:(NSString *)resolverURL
+         preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only forceResolver:(BOOL)forceResolver
+                completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
+@end
+
+@interface TBPlayback (RequestSupport)
++ (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent
+                completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion;
++ (NSError *)errorForInfo:(TBPlayerInfo *)info;
++ (NSError *)noMP4Error;
++ (NSError *)badPlaylistError;
++ (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats;
++ (NSArray *)remuxVariantsForInfo:(TBPlayerInfo *)info;
+@end
