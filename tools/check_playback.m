@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "TBResolver.h"
 #import "TBPlayerClient.h"
+#import "TBMediaSelection.h"
 #import "TBRemux.h"
 #import <math.h>
 #import <float.h>
@@ -37,6 +38,24 @@ int main(void) { @autoreleasepool {
     NSCAssert(([TBPlayerClient progressiveFormatFromFormats:@[hd, cipher, mp4]] == mp4), @"Prefer direct itag 18");
     NSCAssert(([TBPlayerClient progressiveFormatFromFormats:@[encrypted, cipher, silent, webm, hd]] == hd), @"Fall back to another compatible direct MP4");
     NSCAssert((![TBPlayerClient progressiveFormatFromFormats:@[encrypted, cipher, silent, webm, [NSNull null]]]), @"No direct compatible MP4 means try another stream");
+    NSDictionary *dubTrack = @{@"id": @"en.10", @"displayName": @"English dubbed-auto", @"audioIsDefault": @YES};
+    NSDictionary *originalTrack = @{@"id": @"es.4", @"displayName": @"Spanish original", @"audioIsDefault": @NO};
+    NSMutableDictionary *dubMP4 = [mp4 mutableCopy]; dubMP4[@"audioTrack"] = dubTrack;
+    NSMutableDictionary *originalMP4 = [hd mutableCopy]; originalMP4[@"audioTrack"] = originalTrack;
+    NSCAssert(([TBPlayerClient progressiveFormatFromFormats:@[dubMP4, originalMP4]] == originalMP4), @"Original audio beats a dubbed default even at a different itag");
+    NSMutableDictionary *unlabelledOriginal = [mp4 mutableCopy];
+    unlabelledOriginal[@"audioTrack"] = @{@"id": @"es.4", @"audioIsDefault": @NO};
+    NSDictionary *ranks = [TBMediaSelection audioRanksForFormats:@[dubMP4, originalMP4, unlabelledOriginal]];
+    NSCAssert([TBMediaSelection audioRankForFormat:unlabelledOriginal trackRanks:ranks] == TBAudioOriginal, @"Track identity follows the original across itags");
+    NSCAssert(![TBMediaSelection codecs:@"avc1.42001e,opus" requireVideo:YES requireAudio:YES], @"Unsupported audio must not be selected with AVC");
+    NSURL *base = [NSURL URLWithString:@"https://media.example/live/master.m3u8"];
+    NSString *master = @"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English dubbed\",DEFAULT=YES,URI=\"dub.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Spanish original\",DEFAULT=NO,URI=\"orig.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360,CODECS=\"avc1.42001e,mp4a.40.2\",AUDIO=\"a\"\nvideo.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS=\"vp09.00.10.08,mp4a.40.2\"\nvp9.m3u8\n";
+    NSArray *renditions = nil;
+    NSArray *variants = [TBMediaSelection variantsFromMaster:master baseURL:base audioRenditions:&renditions];
+    TBAudioRendition *track = renditions.firstObject;
+    NSCAssert(variants.count == 1 && renditions.count == 1 && track.audioRank == TBAudioOriginal && [track.url hasSuffix:@"/orig.m3u8"], @"One original HLS audio rendition per group; no VP9");
+    NSCAssert([TBMediaSelection legacyPlaylistIsCompatible:@"#EXTM3U\n#EXTINF:6,\nsegment.ts\n" baseURL:base], @"Legacy MPEG-TS must remain available");
+    NSCAssert(![TBMediaSelection legacyPlaylistIsCompatible:@"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\nsegment.m4s\n" baseURL:base], @"Reject fragmented HLS on legacy players");
     TBPlayerInfo *hls = [[TBPlayerInfo alloc] init];
     hls.status = @"OK";
     hls.hlsManifestURL = @"https://media.example/master.m3u8";
@@ -47,6 +66,10 @@ int main(void) { @autoreleasepool {
     NSDictionary *audio=@{@"itag":@140,@"url":@"https://media.example/audio",@"codecs":@"mp4a.40.2",@"bitrate":@128000,@"isDefaultAudio":@YES};
     // A bot-blocked/missing InnerTube response must not be needed to interpret independent resolver media.
     TBPlayerInfo *info=[TBResolver playerInfoFromResponse:@{@"id":@"jNQXAC9IVRw",@"duration":@240,@"adaptiveFormats":@[video,audio]} videoId:@"jNQXAC9IVRw"];
+    NSMutableDictionary *dubAudio = [audio mutableCopy]; dubAudio[@"audioRank"] = @(-1); dubAudio[@"bitrate"] = @256000;
+    NSMutableDictionary *originalAudio = [audio mutableCopy]; originalAudio[@"audioRank"] = @2; originalAudio[@"url"] = @"https://media.example/original";
+    TBPlayerInfo *ranked = [TBResolver playerInfoFromResponse:@{@"adaptiveFormats":@[video,dubAudio,originalAudio]} videoId:@"test"];
+    NSCAssert([ranked.dashAudio.url hasSuffix:@"/original"], @"Original AAC wins over higher bitrate dubbed AAC");
     NSCAssert((info.isPlayable && info.dashVideo.count==1 && info.dashAudio.itag==140),@"DASH-only source must be playable without HLS or progressive MP4");
     NSCAssert((info.dashAudio.indexEnd==0),@"Missing InnerTube byte ranges require bounded MP4 probing");
     NSCAssert((![TBResolver playerInfoFromResponse:@{@"id":@"wrong",@"playUrl":@"https://media.example/movie"} videoId:@"jNQXAC9IVRw"]),@"Response must belong to the requested video");

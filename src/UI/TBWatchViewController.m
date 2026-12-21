@@ -234,6 +234,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL descriptionExpanded;
 @property (nonatomic) double pendingSeek;
 @property (nonatomic) NSInteger automaticReloads;
+@property (nonatomic, strong) NSMutableSet *failedSelections;
 @property (nonatomic) NSTimeInterval lastProgressTime;
 @property (nonatomic) double lastPosition;
 @property (nonatomic) NSTimeInterval pausedAt;
@@ -482,6 +483,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     [[TBMiniPlayer shared] dismiss];   // a fresh video replaces anything still floating in the mini player
     self.video = video;
+    self.source = nil;
+    self.failedSelections = [NSMutableSet set];
+    self.automaticReloads = 0;
     self.playerView.title = video.title ?: @"";
     self.playerView.subtitle = video.channelName ?: @"";
     self.playerView.isLive = video.isLive;
@@ -588,7 +592,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.playerView setBuffering:YES];
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
-    self.loadTask = [TBPlayback sourceForVideo:videoId preferProgressive:[TBSettings progressiveOnly] completion:^(TBPlaybackSource *source, NSError *error) {
+    self.loadTask = [TBPlayback sourceForVideo:videoId preferProgressive:[TBSettings progressiveOnly] live:self.video.isLive excluding:self.failedSelections completion:^(TBPlaybackSource *source, NSError *error) {
         TBWatchViewController *s = weakSelf;
         if (!s || ![s.video.videoId isEqualToString:videoId]) return;
         s.loadTask = nil;
@@ -618,9 +622,6 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         s.speedMP4 = source.progressiveURL.length && [s rateNeedsMP4:s.playbackRate];
         [s updateSpeedTitle];
         [s playSource];
-        if (!TBModernIOS() && !source.isLive && source.variants.count && !source.progressiveURL.length) {
-            [s fetchProgressiveForSpeed];
-        }
     }];
 }
 
@@ -786,7 +787,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
     if (source.progressiveURL.length) return;
-    self.speedTask = [TBPlayback progressiveForVideo:videoId completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *error) {
+    self.speedTask = [TBPlayback progressiveForVideo:videoId minimumAudioRank:source.audioRank completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *error) {
         TBWatchViewController *s = weakSelf;
         if (!s || s.source != source) return;
         s.speedTask = nil;
@@ -968,7 +969,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)handlePlaybackFailure:(NSError *)error
 {
-    if (self.ended) return;
+    if (self.ended || self.loadTask) return;
+    NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
+    TBLog(@"Playback failed: %@ %ld (underlying %@ %ld), proxy %@", error.domain, (long)error.code,
+          underlying.domain, (long)underlying.code, [[TBMediaProxy shared] statsDescription]);
     if (self.speedMP4 && self.source.variants.count) {
         double position = self.pendingSeek >= 0 ? self.pendingSeek : CMTimeGetSeconds(self.player.currentTime);
         self.pendingSeek = isfinite(position) ? position : 0;
@@ -976,58 +980,32 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         self.speedMP4 = NO;
         self.playbackRate = 1.0f;
         [self updateSpeedTitle];
-        TBLog(@"Speed MP4 failed (%@), resuming the HLS rendition", error.localizedDescription);
         [self playSource];
         return;
     }
-    if (self.source.hasHLS && !self.source.isLive && self.automaticReloads >= 1) {
-        if (self.source.progressiveURL.length) {
-            // HLS keeps failing: the plain MP4 is the way out
-            TBLog(@"Falling back to the MP4");
-            self.source.variants = nil;
-            self.source.audioRenditions = nil;
-            self.automaticReloads++;
-            [self playSource];
-            return;
-        }
-        NSString *videoId = self.video.videoId;
-        __weak TBWatchViewController *weakSelf = self;
-        self.automaticReloads++;
-        [self.playerView setBuffering:YES];
-        [self.speedTask cancel];
-        self.speedTask = [TBPlayback progressiveForVideo:videoId completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *mp4Error) {
-            TBWatchViewController *s = weakSelf;
-            if (!s || ![s.video.videoId isEqualToString:videoId] || s.ended) return;
-            s.speedTask = nil;
-            if (url.length) {
-                TBLog(@"Falling back to fetched MP4");
-                s.source.progressiveURL = url;
-                s.source.progressiveHeight = height;
-                s.source.progressiveUserAgent = userAgent;
-                s.source.variants = nil;
-                s.source.audioRenditions = nil;
-                [s playSource];
-            } else {
-                [s failWithError:error ?: mp4Error];
-            }
-        }];
-        return;
-    }
     if (self.automaticReloads < TBMaxAutomaticReloads) {
+        if (!self.failedSelections) self.failedSelections = [NSMutableSet set];
+        BOOL live = self.source.isLive || self.video.isLive;
+        // An interrupted live stream may only need a fresh manifest. After that, try a different source.
+        if (self.source.selectionKey.length && (!live || self.automaticReloads > 0)) {
+            [self.failedSelections addObject:self.source.selectionKey];
+        }
         self.automaticReloads++;
-        TBLog(@"Reloading the stream (%ld)", (long)self.automaticReloads);
-        [self.playerView setBuffering:YES];
-        __weak TBWatchViewController *weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            TBWatchViewController *s = weakSelf;
-            if (!s || s.ended || !s.wantsToPlay) return;
-            if (s.source) { if (!s.source.isLive && s.item) s.pendingSeek = MAX(0, CMTimeGetSeconds(s.player.currentTime)); [s playSource]; }
-            else [s startPlayback];
-        });
+        if (!live && self.pendingSeek < 0 && self.item) {
+            double position = CMTimeGetSeconds(self.player.currentTime);
+            if (isfinite(position) && position >= 0) self.pendingSeek = position;
+        }
+        [self.player pause];
+        [self detachItem];
+        [self.player replaceCurrentItemWithPlayerItem:nil];
+        self.source = nil;
+        self.currentVariant = nil;
+        TBLog(@"Resolving an alternative stream (%ld)", (long)self.automaticReloads);
+        [self startPlayback];
         return;
     }
     NSString *message = error.localizedDescription;
-    if (self.source.isLive) message = L(@"The stream could not be played. It may have ended, or the connection is too slow.");
+    if (self.source.isLive || self.video.isLive) message = L(@"The stream could not be played. It may have ended, or the connection is too slow.");
     else if (!message.length) message = L(@"The video could not be played.");
     [self failWithError:TBMakeError(TBErrorNetwork, message)];
 }
@@ -1045,6 +1023,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)retryTapped
 {
     self.automaticReloads = 0;
+    self.failedSelections = [NSMutableSet set];
+    [self.player pause];
+    [self detachItem];
+    [self.player replaceCurrentItemWithPlayerItem:nil];
     self.wantsToPlay = YES;
     self.ended = NO;
     [self startPlayback];

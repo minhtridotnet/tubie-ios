@@ -4,6 +4,7 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
 #import "TBResolver.h"
+#import "TBMediaSelection.h"
 
 NSString * const TBSearchFilterVideos    = @"EgIQAQ%3D%3D";
 NSString * const TBSearchFilterChannels  = @"EgIQAg%3D%3D";
@@ -1194,32 +1195,46 @@ static NSString *TBGenerateCPN(void)
     info.thumbnailURL = TBThumbnailURL(details[@"thumbnail"]);
     NSDictionary *streaming = TBDict(response[@"streamingData"]);
     info.hlsManifestURL = [TBResolver streamURL:streaming[@"hlsManifestUrl"]];
-    NSDictionary *progressive = [TBPlayerClient progressiveFormatFromFormats:TBArr(streaming[@"formats"])];
-    info.progressiveURL = [TBPlayerClient directURLForFormat:progressive];
-    info.progressiveHeight = TBInt(progressive[@"height"]);
-    if (info.progressiveURL.length && !info.progressiveHeight && TBInt(progressive[@"itag"]) == 18) info.progressiveHeight = 360;
+    NSArray *formats = TBArr(streaming[@"formats"]) ?: @[];
+    NSArray *adaptive = TBArr(streaming[@"adaptiveFormats"]) ?: @[];
+    NSDictionary *trackRanks = [TBMediaSelection audioRanksForFormats:[formats arrayByAddingObjectsFromArray:adaptive]];
+    info.hasAlternativeAudio = trackRanks.count > 1;
+    for (NSNumber *rank in [trackRanks allValues]) info.bestAudioRank = MAX(info.bestAudioRank, rank.integerValue);
+    NSMutableArray *progressive = [NSMutableArray array];
+    for (NSDictionary *format in [TBPlayerClient progressiveFormatsFromFormats:formats trackRanks:trackRanks]) {
+        if ([TBUtils deviceIsOldGeneration] && ![TBMediaSelection legacyAVCLevelSupported:[TBMediaSelection codecsFromMIME:TBStr(format[@"mimeType"])] oldDevice:YES]) continue;
+        TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
+        candidate.url = [TBPlayerClient directURLForFormat:format];
+        candidate.itag = TBInt(format[@"itag"]);
+        candidate.height = [TBPlayerClient progressiveHeightForFormat:format];
+        candidate.audioTrackId = TBStr(TBDict(format[@"audioTrack"])[@"id"]);
+        candidate.audioRank = [TBMediaSelection audioRankForFormat:format trackRanks:trackRanks];
+        info.bestAudioRank = MAX(info.bestAudioRank, candidate.audioRank);
+        [progressive addObject:candidate];
+    }
+    info.progressiveCandidates = progressive;
+    TBProgressiveFormat *first = progressive.firstObject;
+    info.progressiveURL = first.url;
+    info.progressiveHeight = first.height;
+    info.progressiveAudioRank = first.audioRank;
     // adaptive MP4 files (DASH): H.264 pictures, AAC-LC sound - the media proxy remuxes them when there is no HLS
     NSMutableArray *dashVideo = [NSMutableArray array];
     NSMutableArray *dashAudio = [NSMutableArray array];
-    for (id f in TBArr(streaming[@"adaptiveFormats"])) {
+    for (id f in adaptive) {
         NSDictionary *format = TBDict(f);
         NSString *url = [TBPlayerClient directURLForFormat:format];
         NSString *mime = TBStr(format[@"mimeType"]) ?: @"";
         NSDictionary *initRange = TBDict(format[@"initRange"]), *indexRange = TBDict(format[@"indexRange"]);
         if (!url.length || !initRange || !indexRange) continue;
-        BOOL video = [mime hasPrefix:@"video/mp4"] && [mime rangeOfString:@"avc1"].location != NSNotFound;
-        BOOL audio = [mime hasPrefix:@"audio/mp4"] && [mime rangeOfString:@"mp4a.40.2"].location != NSNotFound;
+        NSString *codecs = [TBMediaSelection codecsFromMIME:mime];
+        BOOL video = [mime hasPrefix:@"video/mp4;"] && [TBMediaSelection codecs:codecs requireVideo:YES requireAudio:NO] && [codecs rangeOfString:@","].location == NSNotFound;
+        BOOL audio = [mime hasPrefix:@"audio/mp4;"] && [codecs isEqualToString:@"mp4a.40.2"];
         if (!video && !audio) continue;
         TBDashFormat *d = [[TBDashFormat alloc] init];
         d.itag = TBInt(format[@"itag"]);
         d.url = url;
         d.isAudio = audio;
-        NSRange codecs = [mime rangeOfString:@"codecs=\""];
-        if (codecs.location != NSNotFound) {
-            NSString *rest = [mime substringFromIndex:NSMaxRange(codecs)];
-            NSRange quote = [rest rangeOfString:@"\""];
-            d.codecs = quote.location != NSNotFound ? [rest substringToIndex:quote.location] : rest;
-        }
+        d.codecs = codecs;
         d.width = TBInt(format[@"width"]);
         d.height = TBInt(format[@"height"]);
         d.frameRate = TBDbl(format[@"fps"]);
@@ -1233,8 +1248,11 @@ static NSString *TBGenerateCPN(void)
         d.audioSampleRate = TBInt(format[@"audioSampleRate"]);
         d.audioChannels = TBInt(format[@"audioChannels"]);
         NSDictionary *track = TBDict(format[@"audioTrack"]);
-        d.isDefaultAudio = !track || TBBool(track[@"audioIsDefault"]);
+        d.audioRank = [TBMediaSelection audioRankForFormat:format trackRanks:trackRanks];
+        if (audio) info.bestAudioRank = MAX(info.bestAudioRank, d.audioRank);
+        d.isDefaultAudio = d.audioRank >= TBAudioDefault;
         d.audioTrackName = TBStr(track[@"displayName"]);
+        d.audioTrackId = TBStr(track[@"id"]);
         if (d.indexEnd <= d.indexStart || d.indexEnd > 2000000) continue;
         [video ? dashVideo : dashAudio addObject:d];
     }
@@ -1246,7 +1264,7 @@ static NSString *TBGenerateCPN(void)
     info.dashVideo = dashVideo;
     TBDashFormat *bestAudio = nil;
     for (TBDashFormat *a in dashAudio) {
-        if (!bestAudio || (a.isDefaultAudio && !bestAudio.isDefaultAudio) || (a.isDefaultAudio == bestAudio.isDefaultAudio && a.bitrate > bestAudio.bitrate)) bestAudio = a;
+        if (!bestAudio || a.audioRank > bestAudio.audioRank || (a.audioRank == bestAudio.audioRank && a.bitrate > bestAudio.bitrate)) bestAudio = a;
     }
     info.dashAudio = bestAudio;
     NSMutableArray *tracks = [NSMutableArray array];
@@ -1261,6 +1279,7 @@ static NSString *TBGenerateCPN(void)
     }
     info.captionTracks = tracks;
     NSDictionary *micro = TBDict(TBDict(response[@"microformat"])[@"playerMicroformatRenderer"]);
+    if (TBBool(TBDict(micro[@"liveBroadcastDetails"])[@"isLiveNow"])) info.isLive = YES;
     info.publishDate = TBStr(micro[@"publishDate"]) ?: TBStr(micro[@"uploadDate"]);
     info.category = TBStr(micro[@"category"]);
     return info;

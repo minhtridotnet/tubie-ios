@@ -6,6 +6,10 @@
 + (TBHTTPTask *)startVideo:(NSString *)videoId clients:(NSArray *)clients resolverURL:(NSString *)resolverURL
          preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only forceResolver:(BOOL)forceResolver
                 completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
++ (TBHTTPTask *)startVideo:(NSString *)videoId clients:(NSArray *)clients resolverURL:(NSString *)resolverURL
+         preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only forceResolver:(BOOL)forceResolver
+                      live:(BOOL)live excluding:(NSSet *)failedSelections
+                completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
 @end
 
 @interface TBPlayback (RequestSupport)

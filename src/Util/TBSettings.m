@@ -9,7 +9,9 @@ NSString * const TBQualityAuto = @"auto";
 
 + (NSString *)deviceLanguage
 {
-    NSString *code = [[[NSLocale preferredLanguages] firstObject] componentsSeparatedByString:@"-"].firstObject;
+    NSString *language = [[NSLocale preferredLanguages] firstObject];
+    NSString *code = [[language componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"-_"]] firstObject];
+    if (!code.length) code = [[NSLocale currentLocale] objectForKey:NSLocaleLanguageCode];
     return code.length ? code : @"en";
 }
 

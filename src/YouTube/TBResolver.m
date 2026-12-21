@@ -1,4 +1,5 @@
 #import "TBResolver.h"
+#import "TBMediaSelection.h"
 #import <math.h>
 
 static NSString *TBResolverString(id value) { return [value isKindOfClass:[NSString class]] ? value : nil; }
@@ -8,6 +9,13 @@ static double TBResolverNumber(id value) {
 }
 
 static NSInteger TBResolverInteger(id value) { return (NSInteger)MIN((double)NSIntegerMax,TBResolverNumber(value)); }
+
+static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
+{
+    if ([value isKindOfClass:[NSNumber class]] && [value integerValue] >= TBAudioDescriptive && [value integerValue] <= TBAudioOriginal) return [value integerValue];
+    if ([track isKindOfClass:[NSDictionary class]]) return [TBMediaSelection audioRankForTrack:track];
+    return [defaultAudio isEqual:@YES] ? TBAudioDefault : TBAudioUnknown;
+}
 
 @implementation TBResolver
 + (NSString *)streamURL:(id)value
@@ -40,6 +48,20 @@ static NSInteger TBResolverInteger(id value) { return (NSInteger)MIN((double)NSI
     info.isLive=[response[@"isLive"] respondsToSelector:@selector(boolValue)] && [response[@"isLive"] boolValue];
     info.progressiveURL=[self streamURL:response[@"playUrl"]];
     info.progressiveHeight=TBResolverInteger(response[@"playHeight"]);
+    NSString *mime = TBResolverString(response[@"playMimeType"]);
+    NSString *playCodecs = [TBMediaSelection codecsFromMIME:mime];
+    if ((mime.length && (![mime hasPrefix:@"video/mp4;"] || ![TBMediaSelection codecs:playCodecs requireVideo:YES requireAudio:YES] || ![TBMediaSelection legacyAVCLevelSupported:playCodecs oldDevice:NO])) || info.progressiveHeight > 720) info.progressiveURL = nil;
+    info.progressiveAudioRank = TBResolverAudioRank(response[@"playAudioRank"], response[@"playAudioTrack"], nil);
+    info.bestAudioRank = info.progressiveAudioRank;
+    if (info.progressiveURL.length) {
+        TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
+        candidate.url = info.progressiveURL; candidate.height = info.progressiveHeight;
+        candidate.itag = TBResolverInteger(response[@"playItag"]);
+        candidate.audioRank = info.progressiveAudioRank;
+        NSDictionary *track = [response[@"playAudioTrack"] isKindOfClass:[NSDictionary class]] ? response[@"playAudioTrack"] : nil;
+        candidate.audioTrackId = TBResolverString(track[@"id"]);
+        info.progressiveCandidates = @[candidate];
+    }
     info.hlsManifestURL=[self streamURL:response[@"hlsUrl"]];
     NSDictionary *mediaHeaders = [self mediaHeaders:response[@"httpHeaders"]];
     for (NSString *name in mediaHeaders) {
@@ -51,7 +73,7 @@ static NSInteger TBResolverInteger(id value) { return (NSInteger)MIN((double)NSI
         if (![object isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *value=object;
         NSString *url=[self streamURL:value[@"url"]], *codec=TBResolverString(value[@"codecs"]);
-        BOOL isAudio=[codec hasPrefix:@"mp4a.40.2"], isVideo=[codec hasPrefix:@"avc1"] || [codec hasPrefix:@"avc3"];
+        BOOL isAudio=[codec isEqualToString:@"mp4a.40.2"], isVideo=[TBMediaSelection codecs:codec requireVideo:YES requireAudio:NO] && [codec rangeOfString:@","].location == NSNotFound;
         if (!url || (!isAudio && !isVideo)) continue;
         TBDashFormat *format=[[TBDashFormat alloc] init];
         format.itag=TBResolverInteger(value[@"itag"]); if (format.itag <= 0) continue;
@@ -61,10 +83,15 @@ static NSInteger TBResolverInteger(id value) { return (NSInteger)MIN((double)NSI
         format.contentLength=(long long)TBResolverNumber(value[@"contentLength"]);format.duration=info.lengthSeconds;
         format.indexEnd=(long long)MIN(1048575.0,TBResolverNumber(value[@"indexEnd"]));
         format.audioSampleRate=TBResolverInteger(value[@"audioSampleRate"]);format.audioChannels=TBResolverInteger(value[@"audioChannels"]);
-        format.isDefaultAudio=[value[@"isDefaultAudio"] respondsToSelector:@selector(boolValue)] && [value[@"isDefaultAudio"] boolValue];
+        format.audioRank = TBResolverAudioRank(value[@"audioRank"], value[@"audioTrack"], value[@"isDefaultAudio"]);
+        format.isDefaultAudio = format.audioRank >= TBAudioDefault;
+        NSDictionary *track = [value[@"audioTrack"] isKindOfClass:[NSDictionary class]] ? value[@"audioTrack"] : nil;
+        format.audioTrackId = TBResolverString(track[@"id"]);
+        format.audioTrackName = TBResolverString(track[@"displayName"]);
         format.httpHeaders=[self mediaHeaders:value[@"httpHeaders"]];
         if (isAudio) {
-            if (!audio || (format.isDefaultAudio && !audio.isDefaultAudio) || (format.isDefaultAudio==audio.isDefaultAudio && format.bitrate>audio.bitrate)) audio=format;
+            info.bestAudioRank = MAX(info.bestAudioRank, format.audioRank);
+            if (!audio || format.audioRank > audio.audioRank || (format.audioRank == audio.audioRank && format.bitrate > audio.bitrate)) audio=format;
         } else if (format.width>0 && format.height>0) [videos addObject:format];
     }
     [videos sortUsingComparator:^NSComparisonResult(TBDashFormat *a,TBDashFormat *b) {

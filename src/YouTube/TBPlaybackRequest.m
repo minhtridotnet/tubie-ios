@@ -20,6 +20,10 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic) BOOL cancelled;
 @property (nonatomic) BOOL attemptedResolver;
 @property (nonatomic) BOOL nativeRemuxAllowed;
+@property (nonatomic) BOOL knownLive;
+@property (nonatomic) BOOL seekingOriginal;
+@property (nonatomic, copy) NSSet *failedSelections;
+@property (nonatomic, strong) TBPlaybackSource *deferredAudioSource;
 @property (nonatomic) NSUInteger clientIndex;
 @property (nonatomic) NSUInteger deferredIndex;
 @property (nonatomic) NSUInteger operation;
@@ -40,6 +44,8 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 - (void)finishNativeFallback;
 - (void)considerResolverAlternatives:(TBPlayerInfo *)info;
 - (void)considerAlternatives:(TBPlayerInfo *)info client:(TBClient)client;
+- (void)tryProgressive:(TBPlayerInfo *)info client:(TBClient)client index:(NSUInteger)index;
+- (void)continueAfterHLS:(TBPlayerInfo *)info action:(TBHLSFailureAction)action;
 @end
 
 // Keep metadata from earlier responses when a different client or the optional resolver supplies the media.
@@ -70,6 +76,15 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
          preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only forceResolver:(BOOL)forceResolver
                 completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
+    return [self startVideo:videoId clients:clients resolverURL:resolverURL preferProgressive:preferProgressive
+                     mp4Only:mp4Only forceResolver:forceResolver live:NO excluding:nil completion:completion];
+}
+
++ (TBHTTPTask *)startVideo:(NSString *)videoId clients:(NSArray *)clients resolverURL:(NSString *)resolverURL
+         preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only forceResolver:(BOOL)forceResolver
+                      live:(BOOL)live excluding:(NSSet *)failedSelections
+                completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
+{
     TBPlaybackRequest *request = [[self alloc] init];
     request.videoId = videoId;
     request.resolverURL = resolverURL;
@@ -78,6 +93,8 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
     request.source = [[TBPlaybackSource alloc] init];
     request.preferProgressive = preferProgressive;
     request.mp4Only = mp4Only;
+    request.knownLive = live;
+    request.failedSelections = failedSelections ?: [NSSet set];
     request.completion = completion;
 
     TBHTTPTask *task = [[TBHTTPTask alloc] init];
@@ -134,15 +151,44 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
 {
     TBMergePlayerMetadata(info, self.metadata);
     self.source.info = info;
-    self.source.isLive = info.isLive;
+    self.source.isLive = info.isLive || (self.knownLive && info.lengthSeconds <= 0 && info.hlsManifestURL.length);
     self.source.progressiveURL = info.progressiveURL;
     self.source.progressiveHeight = info.progressiveHeight;
     self.source.progressiveUserAgent = info.mediaUserAgent;
 }
 
+// A candidate carrying an explicit dub is retained while other clients are checked. A normal video
+// with no track metadata still completes immediately, so the common case does not require extra requests.
+- (BOOL)acceptSourceWithRank:(TBAudioRank)rank key:(NSString *)key
+{
+    self.source.audioRank = rank;
+    self.source.selectionKey = key;
+    if (rank < TBAudioUnknown || (self.source.info.hasAlternativeAudio && self.source.info.bestAudioRank == TBAudioOriginal && rank < TBAudioOriginal)) self.seekingOriginal = YES;
+    if (self.seekingOriginal && rank < TBAudioOriginal) {
+        if (!self.deferredAudioSource || rank > self.deferredAudioSource.audioRank) self.deferredAudioSource = self.source;
+        self.source = [[TBPlaybackSource alloc] init];
+        return NO;
+    }
+    [self finish:self.source error:nil];
+    return YES;
+}
+
+- (NSString *)keyForInfo:(TBPlayerInfo *)info kind:(NSString *)kind
+{
+    return [NSString stringWithFormat:@"%@:%@", info.sourceIdentifier ?: @"unknown", kind];
+}
+
+- (NSString *)keyForProgressive:(TBProgressiveFormat *)candidate info:(TBPlayerInfo *)info
+{
+    if (candidate.itag > 0) return [NSString stringWithFormat:@"%@:mp4:%ld:%@", info.sourceIdentifier ?: @"unknown", (long)candidate.itag, candidate.audioTrackId ?: @""];
+    return [self keyForInfo:info kind:@"mp4"];
+}
+
 - (BOOL)tryRemux:(TBPlayerInfo *)info
 {
-    if (self.mp4Only) return NO;
+    if (self.mp4Only || !info) return NO;
+    NSString *key = [self keyForInfo:info kind:@"dash"];
+    if ([self.failedSelections containsObject:key]) return NO;
     NSArray *variants = [TBPlayback remuxVariantsForInfo:info];
     if (!variants.count) return NO;
     [self useInfo:info];
@@ -152,13 +198,15 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
     sound.name = info.dashAudio.audioTrackName.length ? info.dashAudio.audioTrackName : @"Default";
     sound.url = info.dashAudio.url;
     sound.dash = info.dashAudio;
+    sound.audioRank = info.dashAudio.audioRank;
     self.source.audioRenditions = @[sound];
-    [self finish:self.source error:nil];
-    return YES;
+    if (info.progressiveAudioRank < sound.audioRank) self.source.progressiveURL = nil;
+    return [self acceptSourceWithRank:sound.audioRank key:key];
 }
 
 - (void)finishError
 {
+    if (self.deferredAudioSource) { [self finish:self.deferredAudioSource error:nil]; return; }
     NSError *error;
     if (self.mp4Only) error = [TBPlayback noMP4Error];
     else if (self.rejectedInfo && ![self.metadata.status isEqualToString:@"OK"]) error = [TBPlayback errorForInfo:self.rejectedInfo];
@@ -166,31 +214,38 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
     [self finish:nil error:error];
 }
 
+- (void)continueAfterHLS:(TBPlayerInfo *)info action:(TBHLSFailureAction)action
+{
+    switch (action) {
+        case TBHLSNextClient: [self askNextClient]; break;
+        case TBHLSNextDeferred: [self finishNativeFallback]; break;
+        case TBHLSResolverFallback: [self considerResolverAlternatives:info]; break;
+    }
+}
+
 - (void)loadHLS:(TBPlayerInfo *)info onFailure:(TBHLSFailureAction)action
 {
     if (![self isActive]) return;
+    NSString *key = [self keyForInfo:info kind:@"hls"];
+    if ([self.failedSelections containsObject:key]) {
+        [self continueAfterHLS:info action:action];
+        return;
+    }
     NSUInteger operation = ++self.operation;
     TBHTTPTask *task = [TBPlayback fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent completion:^(NSArray *variants, NSArray *audio, NSError *error) {
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
         if (!variants.count || error) {
             self.lastError = error ?: [TBPlayback badPlaylistError];
-            if (info.progressiveURL.length && !info.isLive) {
-                [self useInfo:info];
-                [self finish:self.source error:nil];
-                return;
-            }
-            switch (action) {
-                case TBHLSNextClient: [self askNextClient]; break;
-                case TBHLSNextDeferred: [self finishNativeFallback]; break;
-                case TBHLSResolverFallback: [self considerResolverAlternatives:info]; break;
-            }
+            [self continueAfterHLS:info action:action];
             return;
         }
         [self useInfo:info];
         self.source.variants = variants;
         self.source.audioRenditions = audio;
-        [self finish:self.source error:nil];
+        TBAudioRank rank = [(TBVariant *)variants.firstObject audioRank];
+        if (info.progressiveAudioRank < rank) self.source.progressiveURL = nil;
+        if (![self acceptSourceWithRank:rank key:key]) [self continueAfterHLS:info action:action];
     }];
     [self keepTask:task operation:operation];
 }
@@ -221,7 +276,7 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
 {
     if (![self isActive]) return;
     self.attemptedResolver = YES;
-    if (!self.resolverURL.length || self.metadata.isLive) {
+    if (!self.resolverURL.length || self.knownLive || self.metadata.isLive) {
         if (self.clientIndex < self.clients.count) [self askNextClient];
         else [self finishNativeFallback];
         return;
@@ -235,10 +290,16 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
         id formats = response[@"formats"];
         self.resolverFormats = [formats isKindOfClass:[NSDictionary class]] ? formats : nil;
         TBPlayerInfo *info = [TBResolver playerInfoFromResponse:response videoId:self.videoId];
+        info.sourceIdentifier = @"resolver";
         if (info.progressiveURL.length && !info.isLive) {
-            [self useInfo:info];
-            [self finish:self.source error:nil];
-            return;
+            TBProgressiveFormat *candidate = info.progressiveCandidates.firstObject;
+            NSString *key = [self keyForProgressive:candidate info:info];
+            if (![self.failedSelections containsObject:key]) {
+                [self useInfo:info];
+                if ([self acceptSourceWithRank:info.progressiveAudioRank key:key]) return;
+            }
+            info.progressiveURL = nil;
+            info.progressiveHeight = 0;
         }
         if (!self.mp4Only && info.hlsManifestURL.length) {
             if (!info.mediaUserAgent.length) info.mediaUserAgent = [TBPlayerClient userAgentForClient:TBClientIOS];
@@ -253,12 +314,16 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
 - (void)considerAlternatives:(TBPlayerInfo *)info client:(TBClient)client
 {
     if (![self isActive]) return;
-    if (!self.mp4Only && !self.dashInfo && !info.isLive && [TBPlayback remuxVariantsForInfo:info].count) {
-        self.dashInfo = info;
-        self.nativeRemuxAllowed = client == TBClientVisionOS || (info.lengthSeconds > 0 && info.lengthSeconds <= TBRemuxMaxSeconds);
+    if (!self.mp4Only && !info.isLive && [TBPlayback remuxVariantsForInfo:info].count) {
+        BOOL allowed = client == TBClientVisionOS || (info.lengthSeconds > 0 && info.lengthSeconds <= TBRemuxMaxSeconds);
+        if (!self.dashInfo || info.dashAudio.audioRank > self.dashInfo.dashAudio.audioRank ||
+            (info.dashAudio.audioRank == self.dashInfo.dashAudio.audioRank && allowed && !self.nativeRemuxAllowed)) {
+            self.dashInfo = info;
+            self.nativeRemuxAllowed = allowed;
+        }
     }
     if (!self.mp4Only && info.hlsManifestURL.length) {
-        if (!self.preferProgressive || info.isLive) {
+        if (!self.preferProgressive || info.isLive || self.knownLive) {
             [self loadHLS:info onFailure:TBHLSNextClient];
             return;
         }
@@ -267,24 +332,39 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
     [self askNextClient];
 }
 
-- (void)probeMP4:(TBPlayerInfo *)info client:(TBClient)client
+- (void)tryProgressive:(TBPlayerInfo *)info client:(TBClient)client index:(NSUInteger)index
 {
     if (![self isActive]) return;
+    if (index >= info.progressiveCandidates.count || index >= 6) {
+        info.progressiveURL = nil;
+        info.progressiveHeight = 0;
+        [self considerAlternatives:info client:client];
+        return;
+    }
+    TBProgressiveFormat *candidate = info.progressiveCandidates[index];
+    NSString *key = [self keyForProgressive:candidate info:info];
+    if ([self.failedSelections containsObject:key]) {
+        [self tryProgressive:info client:client index:index + 1];
+        return;
+    }
+    info.progressiveURL = candidate.url;
+    info.progressiveHeight = candidate.height;
+    info.progressiveAudioRank = candidate.audioRank;
     NSDictionary *headers = info.mediaUserAgent.length ? @{@"User-Agent": info.mediaUserAgent} : nil;
     NSUInteger operation = ++self.operation;
-    // A HEAD request checks definite CDN refusals without buffering the video.
-    TBHTTPTask *task = [TBHTTP request:@"HEAD" url:info.progressiveURL headers:headers body:nil retries:0 completion:^(NSInteger status, NSData *data, NSDictionary *responseHeaders, NSError *error) {
+    TBHTTPTask *task = [TBHTTP request:@"HEAD" url:candidate.url headers:headers body:nil retries:0 completion:^(NSInteger status, NSData *data, NSDictionary *responseHeaders, NSError *error) {
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
-        if (status == 401 || status == 403 || status == 404 || status == 410) {
+        NSString *type = [responseHeaders[@"content-type"] lowercaseString];
+        if (status == 401 || status == 403 || status == 404 || status == 410 || [type hasPrefix:@"text/html"]) {
             NSLog(@"[Tubie] Playback: direct MP4 refused (HTTP %ld), trying fallback", (long)status);
-            info.progressiveURL = nil;
-            info.progressiveHeight = 0;
-            [self considerAlternatives:info client:client];
+            [self tryProgressive:info client:client index:index + 1];
             return;
         }
         [self useInfo:info];
-        [self finish:self.source error:nil];
+        if (![self acceptSourceWithRank:candidate.audioRank key:key]) {
+            [self considerAlternatives:info client:client];
+        }
     }];
     [self keepTask:task operation:operation];
 }
@@ -293,18 +373,30 @@ static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
 {
     if (error) self.lastError = error;
     if (!info) { [self askNextClient]; return; }
+    info.sourceIdentifier = [NSString stringWithFormat:@"client:%ld", (long)client];
+    if (info.hasAlternativeAudio && info.bestAudioRank == TBAudioOriginal) self.seekingOriginal = YES;
     TBMergePlayerMetadata(info, self.metadata);
     if (!self.metadata || [info.status isEqualToString:@"OK"]) self.metadata = info;
-    if (info.isLive || info.isLiveContent) {
-        if (![self.clients containsObject:@(TBClientAndroid)]) [self.clients addObject:@(TBClientAndroid)];
+    if (info.isLive) {
+        self.knownLive = YES;
+        // Once we discover a live stream, try the live-oriented Android profile next instead of every VOD profile.
+        if (![self.clients containsObject:@(TBClientAndroid)]) [self.clients insertObject:@(TBClientAndroid) atIndex:self.clientIndex];
     }
     if (![info.status isEqualToString:@"OK"]) {
         if (!self.rejectedInfo || (!self.rejectedInfo.statusReason.length && info.statusReason.length)) self.rejectedInfo = info;
         [self askNextClient];
         return;
     }
-    if (info.progressiveURL.length && !info.isLive) [self probeMP4:info client:client];
-    else [self considerAlternatives:info client:client];
+    if (info.progressiveURL.length && !info.isLive && (!self.knownLive || info.lengthSeconds > 0)) {
+        if (!info.progressiveCandidates.count) {
+            TBProgressiveFormat *legacy = [[TBProgressiveFormat alloc] init];
+            legacy.url = info.progressiveURL;
+            legacy.height = info.progressiveHeight;
+            legacy.audioRank = info.progressiveAudioRank;
+            info.progressiveCandidates = @[legacy];
+        }
+        [self tryProgressive:info client:client index:0];
+    } else [self considerAlternatives:info client:client];
 }
 
 - (void)askNextClient

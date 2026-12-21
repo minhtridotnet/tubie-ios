@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 typedef void (^TBHTTPCompletion)(NSInteger status, NSData *body, NSDictionary *headers, NSError *error);
+typedef void (^TBHTTPURLCompletion)(NSInteger status, NSData *body, NSDictionary *headers, NSURL *finalURL, NSError *error);
 typedef void (^TBJSONCompletion)(id json, NSInteger status, NSError *error);
 
 // A running request of TBHTTP. After -cancel the completion block is never called.
@@ -18,6 +19,7 @@ typedef void (^TBJSONCompletion)(id json, NSInteger status, NSError *error);
                 retries:(NSInteger)retries completion:(TBHTTPCompletion)completion;
 
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completion:(TBHTTPCompletion)completion;
++ (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completionWithURL:(TBHTTPURLCompletion)completion;
 
 // JSON answers. `error` is set for network errors, for statuses >= 400 (code = the status, message from the body
 // when it has one) and for bodies that are not JSON; `json` is passed even with an error when the body parsed.

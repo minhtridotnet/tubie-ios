@@ -85,29 +85,50 @@ def _ydl():
     })
 
 
+def _audio_rank(f):
+    note = (f.get("format_note") or "").lower()
+    preference = f.get("language_preference")
+    if "descriptive" in note or "audio description" in note:
+        return -2
+    if "dubbed" in note:
+        return -1
+    if "original" in note or (isinstance(preference, (int, float)) and preference >= 10):
+        return 2
+    if "default" in note or (isinstance(preference, (int, float)) and preference >= 5):
+        return 1
+    if isinstance(preference, (int, float)) and preference < 0:
+        return -1
+    return 0
+
+
 def _pick(fmts, want):
     """want: 'prog' (video+audio mp4 <=720), 'video' (avc1 video-only <=1080), 'audio' (m4a audio-only)."""
     out = []
     for f in fmts:
-        if not f.get("url"):
+        if not f.get("url") or f.get("protocol") not in ("http", "https") or f.get("has_drm"):
             continue
         has_v = f.get("vcodec") not in (None, "none")
         has_a = f.get("acodec") not in (None, "none")
         vc = f.get("vcodec") or ""
         h = f.get("height") or 0
         if want == "prog":
-            if not (has_v and has_a and f.get("ext") == "mp4" and vc.startswith("avc") and (h == 0 or h <= 720)):
+            if not (has_v and has_a and f.get("ext") == "mp4" and vc.startswith("avc1") and (f.get("acodec") or "") in ("mp4a.40.2", "mp4a.40.5", "mp4a.40.29") and (h == 0 or h <= 720) and (f.get("fps") or 30) <= 30):
                 continue
         elif want == "video":
-            if not (has_v and not has_a and vc.startswith("avc") and (h == 0 or h <= 1080)):
+            if not (has_v and not has_a and vc.startswith("avc1") and (h == 0 or h <= 1080)):
                 continue
         elif want == "audio":
             ac = f.get("acodec") or ""
-            if not (has_a and not has_v and (ac.startswith("mp4a") or f.get("ext") == "m4a")):
+            if not (has_a and not has_v and ac == "mp4a.40.2"):
                 continue
         out.append(f)
-    out.sort(key=lambda f: (f.get("abr") or f.get("tbr") or 0) if want == "audio"
-             else ((f.get("height") or 0), (f.get("tbr") or 0)))
+    if want == "prog":
+        out.sort(key=lambda f: (_audio_rank(f), str(f.get("format_id") or "").split("-")[0] == "18",
+                               str(f.get("format_id") or "").split("-")[0] == "22", f.get("height") or 0))
+    elif want == "audio":
+        out.sort(key=lambda f: (_audio_rank(f), f.get("abr") or f.get("tbr") or 0))
+    else:
+        out.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
     return out[-1] if out else None
 
 
@@ -139,19 +160,17 @@ def resolve(ref):
     audio_pick = {}   # base itag -> (score, url): for dubbed videos keep only the original/default track
     for f in fmts:
         u = f.get("url")
-        if not u or (f.get("protocol") or "") not in ("https", "http"):
+        if not u or f.get("has_drm") or (f.get("protocol") or "") not in ("https", "http"):
             continue   # skip m3u8/HLS; we want the directly-ranged files
         fid = str(f.get("format_id") or "")
         base = fid.split("-")[0]   # multi-language audio comes as "140-0".."140-19"
         if not base.isdigit():
             continue
         is_audio = f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")
-        if is_audio and "-" in fid:
-            # the app's sidx ranges are for the ORIGINAL audio, so pick the track yt-dlp marks default/original
-            score = f.get("language_preference") or -1
-            note = (f.get("format_note") or "").lower()
-            if "default" in note or "original" in note:
-                score += 1000
+        if is_audio:
+            if f.get("acodec") != "mp4a.40.2":
+                continue
+            score = (_audio_rank(f), f.get("abr") or f.get("tbr") or 0)
             if base not in audio_pick or score > audio_pick[base][0]:
                 audio_pick[base] = (score, u)
         else:
@@ -165,10 +184,10 @@ def resolve(ref):
         if not fid.isdigit() or not u or formats.get(fid) != u:
             continue
         video, audio = f.get("vcodec") or "", f.get("acodec") or ""
-        if video.startswith(("avc1", "avc3")) and audio != "none":
+        if f.get("has_drm") or (video.startswith("avc1") and audio != "none"):
             continue
-        codec = video if video.startswith(("avc1", "avc3")) else audio
-        if not (codec.startswith(("avc1", "avc3")) or (video == "none" and codec.startswith("mp4a.40.2"))):
+        codec = video if video.startswith("avc1") else audio
+        if not (codec.startswith("avc1") or (video == "none" and codec == "mp4a.40.2")):
             continue
         media_headers = {k: v for k, v in _headers(info, f).items()
                          if k.lower() in ("user-agent", "referer", "origin", "accept-language")}
@@ -178,7 +197,9 @@ def resolve(ref):
             "fps": f.get("fps") or 0, "bitrate": int((f.get("tbr") or f.get("abr") or 0) * 1000),
             "contentLength": f.get("filesize") or 0,
             "audioSampleRate": f.get("asr") or 0, "audioChannels": f.get("audio_channels") or 0,
-            "isDefaultAudio": "original" in (f.get("format_note") or "").lower() or (f.get("language_preference") or -1) >= 0,
+            "isDefaultAudio": _audio_rank(f) >= 1,
+            "audioRank": _audio_rank(f),
+            "audioTrack": {"displayName": f.get("format_note") or "", "id": f.get("language") or ""},
             "httpHeaders": media_headers,
         })
     prog = _pick(fmts, "prog")
@@ -197,6 +218,9 @@ def resolve(ref):
         out["playUrl"] = prog.get("url")
         out["playHeight"] = prog.get("height") or 0
         out["playItag"] = str(prog.get("format_id") or "")
+        out["playMimeType"] = 'video/mp4; codecs="%s, %s"' % (prog.get("vcodec"), prog.get("acodec"))
+        out["playAudioRank"] = _audio_rank(prog)
+        out["playAudioTrack"] = {"displayName": prog.get("format_note") or "", "id": prog.get("language") or ""}
         out["httpHeaders"] = {k: v for k, v in _headers(info, prog).items() if k.lower() == "user-agent"}
     CACHE.put(ckey, out, 3600)   # googlevideo URLs last ~6 h; refresh well before that
     return out

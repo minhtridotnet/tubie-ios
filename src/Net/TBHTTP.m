@@ -28,7 +28,7 @@ static const NSInteger TBMaxRedirects = 5;
 @implementation TBHTTP
 
 + (void)run:(TBHTTPTask *)task method:(NSString *)method url:(NSURL *)url headers:(NSDictionary *)headers body:(NSData *)body
-       hops:(NSInteger)hops retries:(NSInteger)retries completion:(TBHTTPCompletion)completion
+       hops:(NSInteger)hops retries:(NSInteger)retries completion:(TBHTTPURLCompletion)completion
 {
     TBHTTPRequest *r = [[TBHTTPRequest alloc] initWithMethod:method URL:url];
     r.headers = headers;
@@ -74,7 +74,7 @@ static const NSInteger TBMaxRedirects = 5;
         NSData *responseBody = request.responseBody;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (task.isCancelled) return;
-            if (completion) completion(error ? 0 : status, responseBody, responseHeaders, error);
+            if (completion) completion(error ? 0 : status, responseBody, responseHeaders, url, error);
         });
     };
     task.request = r;
@@ -85,12 +85,20 @@ static const NSInteger TBMaxRedirects = 5;
 + (TBHTTPTask *)request:(NSString *)method url:(NSString *)url headers:(NSDictionary *)headers body:(NSData *)body
                 retries:(NSInteger)retries completion:(TBHTTPCompletion)completion
 {
+    return [self request:method url:url headers:headers body:body retries:retries completionWithURL:^(NSInteger status, NSData *data, NSDictionary *responseHeaders, NSURL *finalURL, NSError *error) {
+        if (completion) completion(status, data, responseHeaders, error);
+    }];
+}
+
++ (TBHTTPTask *)request:(NSString *)method url:(NSString *)url headers:(NSDictionary *)headers body:(NSData *)body
+                retries:(NSInteger)retries completionWithURL:(TBHTTPURLCompletion)completion
+{
     TBHTTPTask *task = [[TBHTTPTask alloc] init];
     NSURL *u = url.length ? [NSURL URLWithString:url] : nil;
     if (!u.host.length) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (task.isCancelled) return;
-            if (completion) completion(0, nil, nil, TBMakeError(TBErrorNetwork, [NSString stringWithFormat:@"Bad address: %@", url ?: @""]));
+            if (completion) completion(0, nil, nil, nil, TBMakeError(TBErrorNetwork, [NSString stringWithFormat:@"Bad address: %@", url ?: @""]));
         });
         return task;
     }
@@ -101,6 +109,11 @@ static const NSInteger TBMaxRedirects = 5;
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completion:(TBHTTPCompletion)completion
 {
     return [self request:@"GET" url:url headers:headers body:nil retries:1 completion:completion];
+}
+
++ (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completionWithURL:(TBHTTPURLCompletion)completion
+{
+    return [self request:@"GET" url:url headers:headers body:nil retries:0 completionWithURL:completion];
 }
 
 // What an error body says: {"message": ...}, {"error": ..., "message": ...}, {"error_description": ...}, {"errors": [{"message": ...}]}

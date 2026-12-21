@@ -2,6 +2,15 @@
 
 @class TBDashFormat;
 
+// Track preference is independent of the viewer's locale; an explicit original wins over a localized default.
+typedef NS_ENUM(NSInteger, TBAudioRank) {
+    TBAudioDescriptive = -2,
+    TBAudioDubbed = -1,
+    TBAudioUnknown = 0,
+    TBAudioDefault = 1,
+    TBAudioOriginal = 2
+};
+
 // What the app shows: videos (also shorts and live streams), channels, playlists, comments - as YouTube's
 // InnerTube API describes them, reduced to what the screens need.
 
@@ -97,6 +106,8 @@
 @property (nonatomic, copy) NSString *codecs;
 @property (nonatomic, copy) NSString *audioGroup;           // the AUDIO group the picture goes with (nil = sound inside)
 @property (nonatomic, copy) NSString *mediaUserAgent;
+@property (nonatomic) TBAudioRank audioRank;
+@property (nonatomic) BOOL legacyValidated;
 @property (nonatomic, strong) TBDashFormat *dash;           // set when the rendition is remuxed from a DASH file
 - (BOOL)isH264;
 - (NSInteger)qualityLines;                                  // the "720" of 720p: the shorter side (upright shorts are 720x1280)
@@ -122,8 +133,10 @@
 @property (nonatomic) NSInteger audioSampleRate;
 @property (nonatomic) NSInteger audioChannels;
 @property (nonatomic, copy) NSDictionary *httpHeaders;          // resolver-supplied media headers, never account credentials
-@property (nonatomic) BOOL isDefaultAudio;                  // the original sound track (not an automatic dub)
+@property (nonatomic) BOOL isDefaultAudio;                  // original or default track metadata
 @property (nonatomic, copy) NSString *audioTrackName;
+@property (nonatomic, copy) NSString *audioTrackId;
+@property (nonatomic) TBAudioRank audioRank;
 @end
 
 // An alternate audio rendition (#EXT-X-MEDIA:TYPE=AUDIO)
@@ -133,6 +146,15 @@
 @property (nonatomic, copy) NSString *url;
 @property (nonatomic, strong) TBDashFormat *dash;           // set when the rendition is remuxed from a DASH file
 @property (nonatomic, copy) NSString *mediaUserAgent;
+@property (nonatomic) TBAudioRank audioRank;
+@end
+
+@interface TBProgressiveFormat : NSObject
+@property (nonatomic, copy) NSString *url;
+@property (nonatomic) NSInteger itag;
+@property (nonatomic) NSInteger height;
+@property (nonatomic, copy) NSString *audioTrackId;
+@property (nonatomic) TBAudioRank audioRank;
 @end
 
 // The player response of a video, reduced
@@ -151,6 +173,11 @@
 @property (nonatomic, copy) NSString *progressiveURL;       // compatible MP4 with muxed audio, 720p at most
 @property (nonatomic, copy) NSString *mediaUserAgent;       // the client which requested the media URLs
 @property (nonatomic) NSInteger progressiveHeight;
+@property (nonatomic) TBAudioRank progressiveAudioRank;
+@property (nonatomic) TBAudioRank bestAudioRank;
+@property (nonatomic) BOOL hasAlternativeAudio;
+@property (nonatomic, strong) NSArray *progressiveCandidates; // TBProgressiveFormat, preferred first
+@property (nonatomic, copy) NSString *sourceIdentifier;
 @property (nonatomic, strong) NSArray *dashVideo;           // TBDashFormat, H.264 only, highest first
 @property (nonatomic, strong) TBDashFormat *dashAudio;      // the AAC-LC sound track to go with them
 @property (nonatomic, strong) NSArray *captionTracks;       // TBCaptionTrack

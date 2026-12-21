@@ -1,0 +1,211 @@
+#import "TBMediaSelection.h"
+#import <math.h>
+
+static NSString *TBTrackString(id value)
+{
+    return [value isKindOfClass:[NSString class]] ? value : @"";
+}
+
+static BOOL TBTrackContains(NSString *text, NSString *word)
+{
+    return [text rangeOfString:word options:NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+static BOOL TBTrackFlag(id value)
+{
+    return [value respondsToSelector:@selector(boolValue)] && [value boolValue];
+}
+
+// The attribute list of an HLS tag: NAME=value,NAME="quoted, value"
+static NSDictionary *TBParseAttributes(NSString *list)
+{
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSUInteger i = 0, n = list.length;
+    while (i < n) {
+        while (i < n && ([list characterAtIndex:i] == ',' || [list characterAtIndex:i] == ' ')) i++;
+        NSUInteger nameStart = i;
+        while (i < n && [list characterAtIndex:i] != '=' && [list characterAtIndex:i] != ',') i++;
+        if (i >= n || [list characterAtIndex:i] != '=') break;
+        NSString *name = [[list substringWithRange:NSMakeRange(nameStart, i - nameStart)] uppercaseString];
+        i++;
+        NSString *value;
+        if (i < n && [list characterAtIndex:i] == '"') {
+            NSUInteger end = [list rangeOfString:@"\"" options:0 range:NSMakeRange(i + 1, n - i - 1)].location;
+            if (end == NSNotFound) end = n;
+            value = [list substringWithRange:NSMakeRange(i + 1, end - i - 1)];
+            i = MIN(end + 1, n);
+        } else {
+            NSUInteger end = [list rangeOfString:@"," options:0 range:NSMakeRange(i, n - i)].location;
+            if (end == NSNotFound) end = n;
+            value = [list substringWithRange:NSMakeRange(i, end - i)];
+            i = end;
+        }
+        if (name.length) result[name] = value;
+    }
+    return result;
+}
+
+@implementation TBMediaSelection
+
++ (TBAudioRank)audioRankForTrack:(NSDictionary *)track
+{
+    if (![track isKindOfClass:[NSDictionary class]]) return TBAudioUnknown;
+    NSString *name = TBTrackString(track[@"displayName"]);
+    NSString *type = TBTrackString(track[@"audioTrackType"]);
+    if (TBTrackContains(name, @"descriptive") || TBTrackContains(name, @"audio description") ||
+        TBTrackContains(type, @"descriptive")) return TBAudioDescriptive;
+    if (TBTrackFlag(track[@"isAutoDubbed"]) || TBTrackContains(name, @"dubbed") || TBTrackContains(name, @"lồng tiếng") || TBTrackContains(name, @"dabovan") ||
+        TBTrackContains(type, @"dubbed")) return TBAudioDubbed;
+    if (TBTrackFlag(track[@"audioIsOriginal"]) || TBTrackContains(name, @"original") || TBTrackContains(name, @"gốc") || TBTrackContains(name, @"původní") ||
+        TBTrackContains(type, @"original")) return TBAudioOriginal;
+    if (TBTrackFlag(track[@"audioIsDefault"])) return TBAudioDefault;
+    if (track[@"audioIsDefault"] && track[@"audioIsDefault"] != [NSNull null]) return TBAudioDubbed;
+    return TBAudioUnknown;
+}
+
++ (NSDictionary *)audioRanksForFormats:(NSArray *)formats
+{
+    NSMutableDictionary *ranks = [NSMutableDictionary dictionary];
+    for (id value in formats) {
+        if (![value isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *track = [value[@"audioTrack"] isKindOfClass:[NSDictionary class]] ? value[@"audioTrack"] : nil;
+        NSString *trackId = TBTrackString(track[@"id"]);
+        if (!trackId.length) continue;
+        TBAudioRank rank = [self audioRankForTrack:track];
+        if (!ranks[trackId] || rank > [ranks[trackId] integerValue]) ranks[trackId] = @(rank);
+    }
+    return ranks;
+}
+
++ (TBAudioRank)audioRankForFormat:(NSDictionary *)format trackRanks:(NSDictionary *)ranks
+{
+    NSDictionary *track = [format[@"audioTrack"] isKindOfClass:[NSDictionary class]] ? format[@"audioTrack"] : nil;
+    if (TBTrackFlag(format[@"isAutoDubbed"])) return TBAudioDubbed;
+    TBAudioRank rank = [self audioRankForTrack:track];
+    NSNumber *shared = ranks[TBTrackString(track[@"id"])];
+    // A repeated track ID can carry the original label in just one itag. Explicit dub/description flags still win.
+    if (rank >= TBAudioUnknown && shared) rank = MAX(rank, [shared integerValue]);
+    else if (rank == TBAudioDubbed && shared.integerValue == TBAudioOriginal && !TBTrackFlag(track[@"isAutoDubbed"]) &&
+             !TBTrackContains(TBTrackString(track[@"displayName"]), @"dubbed")) rank = TBAudioOriginal;
+    return rank;
+}
+
++ (NSString *)codecsFromMIME:(NSString *)mime
+{
+    NSRange start = [mime rangeOfString:@"codecs=" options:NSCaseInsensitiveSearch];
+    if (start.location == NSNotFound || !mime.length) return nil;
+    NSString *value = [[mime substringFromIndex:NSMaxRange(start)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if ([value hasPrefix:@"\""]) {
+        value = [value substringFromIndex:1];
+        NSRange end = [value rangeOfString:@"\""];
+        if (end.location != NSNotFound) value = [value substringToIndex:end.location];
+    } else value = [[value componentsSeparatedByString:@";"] firstObject];
+    return value;
+}
+
++ (BOOL)codecs:(NSString *)codecs requireVideo:(BOOL)video requireAudio:(BOOL)audio
+{
+    if (!codecs.length) return NO;
+    BOOL hasVideo = NO, hasAudio = NO;
+    for (NSString *raw in [codecs componentsSeparatedByString:@","]) {
+        NSString *codec = [[raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+        if ([codec isEqualToString:@"avc1"] || [codec hasPrefix:@"avc1."]) hasVideo = YES;
+        else if ([@[@"mp4a.40.2", @"mp4a.40.5", @"mp4a.40.29"] containsObject:codec]) hasAudio = YES;
+        else return NO; // includes VP9, AV1, HEVC, Opus, and unknown codecs
+    }
+    return (!video || hasVideo) && (!audio || hasAudio);
+}
+
++ (BOOL)legacyPlaylistIsCompatible:(NSString *)text baseURL:(NSURL *)base
+{
+    if (![[text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] hasPrefix:@"#EXTM3U"]) return NO;
+    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if ([line hasPrefix:@"#EXT-X-MAP:"]) return NO;
+        if (!line.length || [line hasPrefix:@"#"]) continue;
+        NSString *ext = [[[[NSURL URLWithString:line relativeToURL:base] absoluteURL] pathExtension] lowercaseString];
+        if ([@[@"m4s", @"mp4", @"m4a", @"cmfv", @"cmfa"] containsObject:ext]) return NO;
+    }
+    if (TBTrackContains(text, @"#EXT-X-PART:") && !TBTrackContains(text, @"#EXTINF:") && !TBTrackContains(text, @"#EXT-X-STREAM-INF:")) return NO;
+    return YES;
+}
+
++ (BOOL)legacyAVCLevelSupported:(NSString *)codecs oldDevice:(BOOL)oldDevice
+{
+    for (NSString *raw in [codecs componentsSeparatedByString:@","]) {
+        NSString *codec = [[raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
+        if (![codec hasPrefix:@"avc1."]) continue;
+        NSString *hex = [codec substringFromIndex:5];
+        if (hex.length != 6) continue; // no usable explicit level; the resolution/fps checks still apply
+        unsigned int value = 0;
+        NSScanner *scanner = [NSScanner scannerWithString:hex];
+        if ([scanner scanHexInt:&value] && [scanner isAtEnd] && (value & 0xff) > (oldDevice ? 31 : 41)) return NO;
+    }
+    return YES;
+}
+
++ (NSArray *)variantsFromMaster:(NSString *)text baseURL:(NSURL *)base audioRenditions:(NSArray **)renditions
+{
+    NSMutableArray *variants = [NSMutableArray array];
+    NSMutableDictionary *audioByGroup = [NSMutableDictionary dictionary];
+    NSDictionary *pending = nil;
+    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (!line.length) continue;
+        if ([line hasPrefix:@"#EXT-X-MEDIA:"]) {
+            NSDictionary *a = TBParseAttributes([line substringFromIndex:@"#EXT-X-MEDIA:".length]);
+            NSString *group = a[@"GROUP-ID"];
+            if (![a[@"TYPE"] isEqualToString:@"AUDIO"] || !group.length) continue;
+            NSURL *url = [a[@"URI"] length] ? [[NSURL URLWithString:a[@"URI"] relativeToURL:base] absoluteURL] : nil;
+            if ([a[@"URI"] length] && !url.host.length) continue;
+            TBAudioRendition *r = [[TBAudioRendition alloc] init];
+            r.groupId = group;
+            r.name = a[@"NAME"] ?: @"Default";
+            r.url = url.absoluteString;
+            NSMutableDictionary *track = [@{@"displayName": r.name} mutableCopy];
+            if (a[@"DEFAULT"]) track[@"audioIsDefault"] = @([a[@"DEFAULT"] isEqualToString:@"YES"]);
+            r.audioRank = [self audioRankForTrack:track];
+            if (TBTrackContains(TBTrackString(a[@"CHARACTERISTICS"]), @"describes-video")) r.audioRank = TBAudioDescriptive;
+            TBAudioRendition *previous = audioByGroup[group];
+            if (!previous || r.audioRank > previous.audioRank) audioByGroup[group] = r;
+            continue;
+        }
+        if ([line hasPrefix:@"#EXT-X-STREAM-INF:"]) {
+            pending = TBParseAttributes([line substringFromIndex:@"#EXT-X-STREAM-INF:".length]);
+            continue;
+        }
+        if ([line hasPrefix:@"#"] || !pending) continue;
+        NSURL *url = [[NSURL URLWithString:line relativeToURL:base] absoluteURL];
+        if (url.host.length) {
+            TBVariant *v = [[TBVariant alloc] init];
+            v.url = url.absoluteString;
+            v.codecs = pending[@"CODECS"] ?: @"";
+            v.bandwidth = [pending[@"BANDWIDTH"] integerValue];
+            v.frameRate = [pending[@"FRAME-RATE"] doubleValue];
+            v.audioGroup = pending[@"AUDIO"];
+            NSArray *res = [pending[@"RESOLUTION"] componentsSeparatedByString:@"x"];
+            if (res.count == 2) { v.width = [res[0] integerValue]; v.height = [res[1] integerValue]; }
+            if (!isfinite(v.frameRate) || v.frameRate <= 0) v.frameRate = 30;
+            if ([self codecs:v.codecs requireVideo:YES requireAudio:!v.audioGroup.length]) [variants addObject:v];
+        }
+        pending = nil;
+    }
+    NSMutableArray *compatible = [NSMutableArray array];
+    for (TBVariant *v in variants) {
+        TBAudioRendition *r = v.audioGroup.length ? audioByGroup[v.audioGroup] : nil;
+        if (v.audioGroup.length && !r) continue;
+        v.audioRank = r ? r.audioRank : TBAudioUnknown;
+        [compatible addObject:v];
+    }
+    [compatible sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
+        if (a.audioRank != b.audioRank) return a.audioRank > b.audioRank ? NSOrderedAscending : NSOrderedDescending;
+        if ([a qualityLines] != [b qualityLines]) return [a qualityLines] > [b qualityLines] ? NSOrderedAscending : NSOrderedDescending;
+        if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
+        if (a.bandwidth != b.bandwidth) return a.bandwidth < b.bandwidth ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    if (renditions) *renditions = [audioByGroup allValues];
+    return compatible;
+}
+
+@end

@@ -23,9 +23,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify playback clients, resolver and MP4 index bounds
         run: |
-          clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback.m src/YouTube/TBPlayerClient.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Net/TBRemux.m -o /tmp/check-playback
+          clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Net/TBRemux.m -o /tmp/check-playback
           /tmp/check-playback
-          clang -fobjc-arc -g -fsanitize=address,undefined -Wno-incomplete-implementation -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback_request.m src/YouTube/TBPlaybackRequest.m src/YouTube/TBPlayerClient.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m -o /tmp/check-playback-request
+          clang -fobjc-arc -g -fsanitize=address,undefined -Wno-incomplete-implementation -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback_request.m src/YouTube/TBPlaybackRequest.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m -o /tmp/check-playback-request
           /tmp/check-playback-request
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_studio.m src/YouTube/TBStudioReports.m -o /tmp/check-studio
           /tmp/check-studio

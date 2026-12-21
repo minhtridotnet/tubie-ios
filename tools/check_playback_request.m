@@ -84,7 +84,8 @@ static void Reset(void)
 + (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)agent completion:(void (^)(NSArray *, NSArray *, NSError *))completion
 {
     BOOL success = [url hasSuffix:@"good.m3u8"];
-    return Enqueue(@"HLS", ^{ completion(success ? @[@"variant"] : @[], @[], nil); });
+    TBVariant *variant = [[TBVariant alloc] init];
+    return Enqueue(@"HLS", ^{ completion(success ? @[variant] : @[], @[], nil); });
 }
 + (NSArray *)remuxVariantsForInfo:(TBPlayerInfo *)info { return @[]; }
 + (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats { return NO; }
@@ -149,6 +150,48 @@ int main(void)
         }];
         Deliver();
         NSCAssert(completions == 1 && !outer.cancelBlock && !pending.count, @"Resolver completion must release request ownership");
+
+        Reset();
+        TBPlayerInfo *dub = Info(@"https://media.example/dub", nil);
+        dub.progressiveAudioRank = TBAudioDubbed;
+        TBPlayerInfo *original = Info(@"https://media.example/original", nil);
+        original.progressiveAudioRank = TBAudioOriginal;
+        original.bestAudioRank = TBAudioOriginal;
+        playerInfos[clients[0]] = dub; playerInfos[clients[1]] = original;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && [source.progressiveURL hasSuffix:@"/original"], @"Continue past a playable dub to find original audio");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1, @"Complete original audio search exactly once");
+
+        Reset();
+        TBPlayerInfo *alternatives = Info(@"https://media.example/18", nil);
+        TBProgressiveFormat *p18 = [[TBProgressiveFormat alloc] init]; p18.itag = 18; p18.url = alternatives.progressiveURL; p18.height = 360;
+        TBProgressiveFormat *p22 = [[TBProgressiveFormat alloc] init]; p22.itag = 22; p22.url = @"https://media.example/22"; p22.height = 720;
+        alternatives.progressiveCandidates = @[p18, p22];
+        playerInfos[clients[0]] = alternatives;
+        NSString *failed = [NSString stringWithFormat:@"client:%ld:mp4:18:", (long)[clients[0] integerValue]];
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:NO excluding:[NSSet setWithObject:failed] completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && [source.progressiveURL hasSuffix:@"/22"], @"A failed itag must be skipped even if the URL was regenerated");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 2, @"Only probe the unfailed candidate");
+
+        Reset();
+        TBPlayerInfo *live = Info(nil, nil); live.isLive = YES;
+        TBPlayerInfo *liveHLS = Info(nil, @"https://media.example/good.m3u8"); liveHLS.isLive = YES;
+        playerInfos[clients[0]] = live; playerInfos[@(TBClientAndroid)] = liveHLS;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:@"http://resolver.example/resolve" preferProgressive:YES mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && source.isLive && source.hasHLS, @"Discovered live streams should take the live HLS fallback");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 3, @"Try Android next and skip VOD clients/resolver for live streams");
         NSLog(@"Playback request lifetime, fallback, and cancellation fixtures passed");
     }
     return 0;

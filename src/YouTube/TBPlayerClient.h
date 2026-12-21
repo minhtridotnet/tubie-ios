@@ -18,4 +18,6 @@ typedef NS_ENUM(NSInteger, TBClient) {
 + (NSDictionary *)headersForClient:(TBClient)client language:(NSString *)language;
 + (NSString *)directURLForFormat:(NSDictionary *)format;
 + (NSDictionary *)progressiveFormatFromFormats:(NSArray *)formats;
++ (NSArray *)progressiveFormatsFromFormats:(NSArray *)formats trackRanks:(NSDictionary *)ranks;
++ (NSInteger)progressiveHeightForFormat:(NSDictionary *)format;
 @end

@@ -1,4 +1,5 @@
 #import "TBMediaProxy.h"
+#import "TBMediaSelection.h"
 #import "TBHTTPRequest.h"
 #import "TBRemux.h"
 #import "TBSettings.h"
@@ -620,6 +621,12 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         if (playlist) {
             if (failure) { TBLog(@"Media proxy: playlist %@ failed: %@", url.host, failure.localizedDescription); [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return; }
             NSString *text = [[NSString alloc] initWithData:collected encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:collected encoding:NSISOLatin1StringEncoding] ?: @"";
+            if ([UIDevice currentDevice].systemVersion.integerValue < 10 && ![TBMediaSelection legacyPlaylistIsCompatible:text baseURL:url]) {
+                TBLog(@"Media proxy: refusing an incompatible legacy HLS playlist from %@", url.host);
+                [self countServed:@"HTTP 415" bytes:0];
+                TBSendStatus(fd, 415);
+                return;
+            }
             NSString *rewritten = [self rewritePlaylist:text baseURL:url viaDirectory:viaDirectory userAgent:playerHeaders[@"user-agent"]];
             if (self.logRequests) TBLog(@"Proxy playlist from %@: %lu bytes, status %ld, %lu lines", url.host, (unsigned long)collected.length, (long)playlistStatus, (unsigned long)[rewritten componentsSeparatedByString:@"\n"].count);
             [self sendPlaylist:rewritten method:method to:fd];

@@ -12,6 +12,8 @@
 @property (nonatomic, copy) NSString *progressiveURL;       // fallback / shorts
 @property (nonatomic) NSInteger progressiveHeight;
 @property (nonatomic, copy) NSString *progressiveUserAgent;
+@property (nonatomic, copy) NSString *selectionKey;
+@property (nonatomic) TBAudioRank audioRank;
 @property (nonatomic) BOOL isLive;
 - (BOOL)hasHLS;
 - (BOOL)isRemuxed;                                          // the renditions are adaptive MP4 files converted by the proxy
@@ -21,6 +23,8 @@
 
 // The source of a video (a bounded sequence of requests in one cancellable task)
 + (TBHTTPTask *)sourceForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
++ (TBHTTPTask *)sourceForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive live:(BOOL)live
+                     excluding:(NSSet *)failedSelections completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
 
 // A URL for AVPlayer through the media proxy. quality: TBQualityAuto or a height ("720"); `chosen` receives the
 // rendition when one was picked (nil = the player switches by itself), `title` what the quality button shows.
@@ -29,7 +33,8 @@
 + (NSURL *)playerURLForSource:(TBPlaybackSource *)source quality:(NSString *)quality progressive:(BOOL)progressive chosen:(TBVariant **)chosen title:(NSString **)title;
 
 // A direct MP4 with sound, for playing at another speed on iOS 6 or recovering from a failed adaptive stream.
-+ (TBHTTPTask *)progressiveForVideo:(NSString *)videoId completion:(void (^)(NSString *url, NSInteger height, NSString *userAgent, NSError *error))completion;
++ (TBHTTPTask *)progressiveForVideo:(NSString *)videoId minimumAudioRank:(TBAudioRank)minimumAudioRank
+                       completion:(void (^)(NSString *url, NSInteger height, NSString *userAgent, NSError *error))completion;
 
 // Device limits: the iPad 2 / iPhone 4S decode 1080p30 (and 720p60); the iPhone 4 and older 720p30
 + (BOOL)deviceCanPlay:(TBVariant *)variant;

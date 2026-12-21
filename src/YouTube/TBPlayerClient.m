@@ -1,5 +1,6 @@
 #import "TBPlayerClient.h"
 #import "TBResolver.h"
+#import "TBMediaSelection.h"
 #import <math.h>
 
 // Client identifiers and versions observed in current InnerTube profiles (December 2026).
@@ -97,22 +98,47 @@ static BOOL TBHasDRMValue(id value)
 
 + (NSDictionary *)progressiveFormatFromFormats:(NSArray *)formats
 {
-    if (![formats isKindOfClass:[NSArray class]]) return nil;
-    NSDictionary *best = nil;
-    NSInteger bestHeight = 0;
+    return [[self progressiveFormatsFromFormats:formats trackRanks:[TBMediaSelection audioRanksForFormats:formats]] firstObject];
+}
+
++ (NSInteger)progressiveHeightForFormat:(NSDictionary *)format
+{
+    NSInteger height = TBFormatInteger(format[@"height"]), width = TBFormatInteger(format[@"width"]);
+    if (width > 0 && height > 0) height = MIN(width, height);
+    if (!height && (!format[@"height"] || format[@"height"] == [NSNull null])) {
+        NSInteger itag = TBFormatInteger(format[@"itag"]);
+        if (itag == 18) height = 360;
+        else if (itag == 22) height = 720;
+    }
+    return height;
+}
+
++ (NSArray *)progressiveFormatsFromFormats:(NSArray *)formats trackRanks:(NSDictionary *)ranks
+{
+    if (![formats isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray *compatible = [NSMutableArray array];
     for (NSDictionary *format in formats) {
         if (![self directURLForFormat:format]) continue;
         NSString *mime = [format[@"mimeType"] isKindOfClass:[NSString class]] ? format[@"mimeType"] : @"";
-        if (![mime hasPrefix:@"video/mp4"] || [mime rangeOfString:@"avc1"].location == NSNotFound ||
-            [mime rangeOfString:@"mp4a.40.2"].location == NSNotFound) continue;
-        NSInteger itag = TBFormatInteger(format[@"itag"]);
-        NSInteger height = TBFormatInteger(format[@"height"]);
-        if (itag == 18 && (!format[@"height"] || format[@"height"] == [NSNull null])) height = 360;
+        NSString *codecs = [TBMediaSelection codecsFromMIME:mime];
+        if (![[[[mime componentsSeparatedByString:@";"] firstObject] lowercaseString] isEqualToString:@"video/mp4"] ||
+            ![TBMediaSelection codecs:codecs requireVideo:YES requireAudio:YES] || ![TBMediaSelection legacyAVCLevelSupported:codecs oldDevice:NO]) continue;
+        NSInteger height = [self progressiveHeightForFormat:format];
         if (height <= 0 || height > 720) continue;
-        if (itag == 18) return format; // the broadly compatible 360p file with muxed AAC audio
-        if (height > bestHeight) { best = format; bestHeight = height; }
+        NSInteger fps = TBFormatInteger(format[@"fps"]);
+        if (fps > 30) continue; // the conservative progressive fallback is usable on A4 as well as newer hardware
+        [compatible addObject:format];
     }
-    return best;
+    [compatible sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        TBAudioRank ar = [TBMediaSelection audioRankForFormat:a trackRanks:ranks], br = [TBMediaSelection audioRankForFormat:b trackRanks:ranks];
+        if (ar != br) return ar > br ? NSOrderedAscending : NSOrderedDescending;
+        NSInteger ai = TBFormatInteger(a[@"itag"]), bi = TBFormatInteger(b[@"itag"]);
+        if ((ai == 18) != (bi == 18)) return ai == 18 ? NSOrderedAscending : NSOrderedDescending;
+        if ((ai == 22) != (bi == 22)) return ai == 22 ? NSOrderedAscending : NSOrderedDescending;
+        NSInteger ah = [self progressiveHeightForFormat:a], bh = [self progressiveHeightForFormat:b];
+        return ah > bh ? NSOrderedAscending : (ah < bh ? NSOrderedDescending : NSOrderedSame);
+    }];
+    return compatible;
 }
 
 @end

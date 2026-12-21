@@ -45,7 +45,9 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 @property (nonatomic, copy) NSString *nextSourceId;
 @property (nonatomic, strong) NSTimer *tickTimer;
 @property (nonatomic) BOOL paused;
-@property (nonatomic) BOOL triedProgressive;
+@property (nonatomic) NSInteger recoveryAttempts;
+@property (nonatomic, strong) NSMutableSet *failedSelections;
+@property (nonatomic) NSTimeInterval recoverySeek;
 @property (nonatomic) NSUInteger loadGeneration;
 @end
 
@@ -243,10 +245,12 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     if (!video) return;
     self.loadGeneration++;
     NSUInteger generation = self.loadGeneration;
-    [self.loadTask cancel];
+    [self.loadTask cancel]; self.loadTask = nil;
     [self detachItem];
     self.currentSource = nil;
-    self.triedProgressive = NO;
+    self.recoveryAttempts = 0;
+    self.failedSelections = [NSMutableSet set];
+    self.recoverySeek = -1;
     self.paused = NO;
     self.pausedBadge.hidden = YES;
     self.messageLabel.hidden = YES;
@@ -382,39 +386,33 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 - (void)handleShortFailure
 {
+    if (!self.item || self.loadTask) return;
     TBVideo *video = [self current];
-    if (video && self.currentSource.hasHLS && !self.triedProgressive) {
-        self.triedProgressive = YES;
-        NSUInteger generation = self.loadGeneration;
-        __weak TBShortsViewController *weakSelf = self;
-        void (^playProgressive)(NSString *, NSInteger, NSString *) = ^(NSString *progURL, NSInteger height, NSString *userAgent) {
-            TBShortsViewController *s = weakSelf;
-            if (!s || s.loadGeneration != generation) return;
-            s.currentSource.progressiveURL = progURL;
-            s.currentSource.progressiveHeight = height;
-            s.currentSource.progressiveUserAgent = userAgent;
-            s.currentSource.variants = nil;
-            s.currentSource.audioRenditions = nil;
-            NSURL *url = [TBPlayback playerURLForSource:s.currentSource quality:@"720" chosen:NULL title:NULL];
-            if (url) { [s detachItem]; [s loadItemWithURL:url]; }
-            else [s showMessage:L(@"This short cannot be played.")];
-        };
-        if (self.currentSource.progressiveURL.length) {
-            playProgressive(self.currentSource.progressiveURL, self.currentSource.progressiveHeight, self.currentSource.progressiveUserAgent);
-            return;
-        }
-        [self.spinner startAnimating];
-        [self.loadTask cancel];
-        self.loadTask = [TBPlayback progressiveForVideo:video.videoId completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *error) {
-            TBShortsViewController *s = weakSelf;
-            if (!s || s.loadGeneration != generation) return;
-            s.loadTask = nil;
-            if (url.length) playProgressive(url, height, userAgent);
-            else [s showMessage:L(@"This short cannot be played.")];
-        }];
-        return;
-    }
-    [self showMessage:L(@"This short cannot be played.")];
+    NSError *error = self.item.error;
+    TBLog(@"Short failed: %@ %ld; proxy %@", error.domain, (long)error.code, [[TBMediaProxy shared] statsDescription]);
+    if (!video || self.recoveryAttempts >= 2) { [self showMessage:L(@"This short cannot be played.")]; return; }
+    self.recoveryAttempts++;
+    if (self.currentSource.selectionKey.length) [self.failedSelections addObject:self.currentSource.selectionKey];
+    double position = CMTimeGetSeconds(self.player.currentTime);
+    if (isfinite(position) && position >= 0) self.recoverySeek = position;
+    [self.preloadTask cancel]; self.preloadTask = nil;
+    [self.player pause];
+    [self detachItem];
+    [self.player replaceCurrentItemWithPlayerItem:nil];
+    [self.spinner startAnimating];
+    NSUInteger generation = self.loadGeneration;
+    __weak TBShortsViewController *weakSelf = self;
+    self.loadTask = [TBPlayback sourceForVideo:video.videoId preferProgressive:[TBSettings progressiveOnly]
+                                         live:NO excluding:self.failedSelections completion:^(TBPlaybackSource *source, NSError *failure) {
+        TBShortsViewController *s = weakSelf;
+        if (!s || s.loadGeneration != generation) return;
+        s.loadTask = nil;
+        if (!source) { [s showMessage:L(@"This short cannot be played.")]; return; }
+        s.currentSource = source;
+        NSURL *url = [TBPlayback playerURLForSource:source quality:@"720" chosen:NULL title:NULL];
+        if (url) { [s loadItemWithURL:url]; [s preloadNext]; }
+        else [s showMessage:L(@"This short cannot be played.")];
+    }];
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
@@ -425,6 +423,10 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     if (self.item.status == AVPlayerItemStatusReadyToPlay) {
         [self.spinner stopAnimating];
         self.poster.image = nil;
+        if (self.recoverySeek >= 0) {
+            [self.player seekToTime:CMTimeMakeWithSeconds(self.recoverySeek, 600)];
+            self.recoverySeek = -1;
+        }
         if (!self.paused) [self.player play];
     } else if (self.item.status == AVPlayerItemStatusFailed) {
         TBLog(@"Short failed: %@", self.item.error);
@@ -441,7 +443,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 - (void)itemFailed:(NSNotification *)note
 {
-    [self handleShortFailure];
+    if (note.object == self.item) [self handleShortFailure];
 }
 
 - (void)tick
