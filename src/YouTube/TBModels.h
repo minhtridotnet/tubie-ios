@@ -96,6 +96,7 @@
 @property (nonatomic) NSInteger bandwidth;
 @property (nonatomic, copy) NSString *codecs;
 @property (nonatomic, copy) NSString *audioGroup;           // the AUDIO group the picture goes with (nil = sound inside)
+@property (nonatomic, copy) NSString *mediaUserAgent;
 @property (nonatomic, strong) TBDashFormat *dash;           // set when the rendition is remuxed from a DASH file
 - (BOOL)isH264;
 - (NSInteger)qualityLines;                                  // the "720" of 720p: the shorter side (upright shorts are 720x1280)
@@ -131,6 +132,7 @@
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *url;
 @property (nonatomic, strong) TBDashFormat *dash;           // set when the rendition is remuxed from a DASH file
+@property (nonatomic, copy) NSString *mediaUserAgent;
 @end
 
 // The player response of a video, reduced
@@ -146,7 +148,8 @@
 @property (nonatomic, copy) NSString *status;               // playabilityStatus.status ("OK")
 @property (nonatomic, copy) NSString *statusReason;
 @property (nonatomic, copy) NSString *hlsManifestURL;
-@property (nonatomic, copy) NSString *progressiveURL;       // the best MP4 with sound, 720p at most
+@property (nonatomic, copy) NSString *progressiveURL;       // compatible MP4 with muxed audio, 720p at most
+@property (nonatomic, copy) NSString *mediaUserAgent;       // the client which requested the media URLs
 @property (nonatomic) NSInteger progressiveHeight;
 @property (nonatomic, strong) NSArray *dashVideo;           // TBDashFormat, H.264 only, highest first
 @property (nonatomic, strong) TBDashFormat *dashAudio;      // the AAC-LC sound track to go with them

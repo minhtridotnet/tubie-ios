@@ -197,6 +197,7 @@ def resolve(ref):
         out["playUrl"] = prog.get("url")
         out["playHeight"] = prog.get("height") or 0
         out["playItag"] = str(prog.get("format_id") or "")
+        out["httpHeaders"] = {k: v for k, v in _headers(info, prog).items() if k.lower() == "user-agent"}
     CACHE.put(ckey, out, 3600)   # googlevideo URLs last ~6 h; refresh well before that
     return out
 

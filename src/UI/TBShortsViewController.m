@@ -387,11 +387,12 @@ static void *TBShortStatusContext = &TBShortStatusContext;
         self.triedProgressive = YES;
         NSUInteger generation = self.loadGeneration;
         __weak TBShortsViewController *weakSelf = self;
-        void (^playProgressive)(NSString *, NSInteger) = ^(NSString *progURL, NSInteger height) {
+        void (^playProgressive)(NSString *, NSInteger, NSString *) = ^(NSString *progURL, NSInteger height, NSString *userAgent) {
             TBShortsViewController *s = weakSelf;
             if (!s || s.loadGeneration != generation) return;
             s.currentSource.progressiveURL = progURL;
             s.currentSource.progressiveHeight = height;
+            s.currentSource.progressiveUserAgent = userAgent;
             s.currentSource.variants = nil;
             s.currentSource.audioRenditions = nil;
             NSURL *url = [TBPlayback playerURLForSource:s.currentSource quality:@"720" chosen:NULL title:NULL];
@@ -399,16 +400,16 @@ static void *TBShortStatusContext = &TBShortStatusContext;
             else [s showMessage:L(@"This short cannot be played.")];
         };
         if (self.currentSource.progressiveURL.length) {
-            playProgressive(self.currentSource.progressiveURL, self.currentSource.progressiveHeight);
+            playProgressive(self.currentSource.progressiveURL, self.currentSource.progressiveHeight, self.currentSource.progressiveUserAgent);
             return;
         }
         [self.spinner startAnimating];
         [self.loadTask cancel];
-        self.loadTask = [TBPlayback progressiveForVideo:video.videoId completion:^(NSString *url, NSInteger height, NSError *error) {
+        self.loadTask = [TBPlayback progressiveForVideo:video.videoId completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *error) {
             TBShortsViewController *s = weakSelf;
             if (!s || s.loadGeneration != generation) return;
             s.loadTask = nil;
-            if (url.length) playProgressive(url, height);
+            if (url.length) playProgressive(url, height, userAgent);
             else [s showMessage:L(@"This short cannot be played.")];
         }];
         return;

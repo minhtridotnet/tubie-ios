@@ -1,6 +1,7 @@
 #import "TBPlayback.h"
 #import "TBResolver.h"
 #import "TBInnertube.h"
+#import "TBAccount.h"
 #import "TBMediaProxy.h"
 #import "TBSettings.h"
 #import "TBUtils.h"
@@ -131,9 +132,10 @@ static NSDictionary *TBParseAttributes(NSString *list)
     return YES;
 }
 
-+ (TBHTTPTask *)fetchMaster:(NSString *)url client:(TBClient)client completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion
++ (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion
 {
-    NSDictionary *headers = @{ @"Accept": @"application/vnd.apple.mpegurl, application/x-mpegURL, */*", @"User-Agent": [TBInnertube userAgentForClient:client] };
+    NSMutableDictionary *headers = [@{ @"Accept": @"application/vnd.apple.mpegurl, application/x-mpegURL, */*" } mutableCopy];
+    if (userAgent.length) headers[@"User-Agent"] = userAgent;
     return [TBHTTP get:url headers:headers completion:^(NSInteger status, NSData *body, NSDictionary *responseHeaders, NSError *error) {
         if (error) { completion(nil, nil, error); return; }
         if (status != 200) { completion(nil, nil, TBMakeError(TBErrorAPI, [NSString stringWithFormat:L(@"The stream list could not be loaded (HTTP %ld)."), (long)status])); return; }
@@ -141,8 +143,12 @@ static NSDictionary *TBParseAttributes(NSString *list)
         NSArray *audio = nil;
         NSArray *variants = [self variantsFromMaster:text baseURL:[NSURL URLWithString:url] audioRenditions:&audio];
         NSMutableArray *playable = [NSMutableArray array];
-        for (TBVariant *v in variants) if ([self deviceCanPlay:v]) [playable addObject:v];
-        if (!playable.count && variants.count) [playable addObject:variants.lastObject];   // (better than nothing: the smallest)
+        for (TBVariant *v in variants) {
+            if (![self deviceCanPlay:v]) continue;
+            v.mediaUserAgent = userAgent;
+            [playable addObject:v];
+        }
+        for (TBAudioRendition *rendition in audio) rendition.mediaUserAgent = userAgent;
         completion(playable, audio, nil);
     }];
 }
@@ -159,185 +165,227 @@ static NSDictionary *TBParseAttributes(NSString *list)
     return TBMakeError(TBErrorAPI, L(@"This video cannot be played."));
 }
 
+// Keep metadata from earlier responses when a different client or the optional resolver supplies the media.
+static void TBMergePlayerMetadata(TBPlayerInfo *info, TBPlayerInfo *previous)
+{
+    if (!info || !previous || info == previous) return;
+    if (!info.title.length) info.title = previous.title;
+    if (!info.author.length) info.author = previous.author;
+    if (!info.channelId.length) info.channelId = previous.channelId;
+    if (!info.lengthSeconds) info.lengthSeconds = previous.lengthSeconds;
+    if (!info.viewCount) info.viewCount = previous.viewCount;
+    if (!info.captionTracks.count) info.captionTracks = previous.captionTracks;
+    if (!info.shortDescription.length) info.shortDescription = previous.shortDescription;
+    if (!info.thumbnailURL.length) info.thumbnailURL = previous.thumbnailURL;
+    if (!info.publishDate.length) info.publishDate = previous.publishDate;
+    if (!info.category.length) info.category = previous.category;
+    if (!info.resumePosition) info.resumePosition = previous.resumePosition;
+    if (!info.playbackUrl.length && !info.watchtimeUrl.length) {
+        info.playbackUrl = previous.playbackUrl;
+        info.watchtimeUrl = previous.watchtimeUrl;
+        info.cpn = previous.cpn;
+    }
+}
+
 + (TBHTTPTask *)sourceForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
-    TBHTTPTask *outer = [[TBHTTPTask alloc] init];
-    __block TBHTTPTask *inner = nil;
-    outer.cancelBlock = ^{ [inner cancel]; };
-    TBPlaybackSource *source = [[TBPlaybackSource alloc] init];
+    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO completion:completion];
+}
 
-    // step 3: the master playlist of whatever client gave one
-    void (^finishWithHLS)(NSString *, TBClient) = ^(NSString *hls, TBClient client) {
-        inner = [self fetchMaster:hls client:client completion:^(NSArray *variants, NSArray *audio, NSError *error) {
++ (TBHTTPTask *)resolveVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only
+                  completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
+{
+    TBHTTPTask *outer = [[TBHTTPTask alloc] init];
+    TBPlaybackSource *source = [[TBPlaybackSource alloc] init];
+    NSMutableArray *clients = [[TBPlayerClient playbackClients] mutableCopy];
+    NSMutableArray *deferredHLS = [NSMutableArray array];
+    if ([[TBAccount shared] isSignedIn]) {
+        [clients addObject:@([[TBAccount shared] usesCustomOAuthClient] ? TBClientWeb : TBClientTV)];
+    }
+
+    __block TBHTTPTask *inner = nil;
+    __block TBPlayerInfo *metadata = nil, *rejectedInfo = nil, *dashInfo = nil;
+    __block NSError *lastError = nil;
+    __block NSUInteger clientIndex = 0;
+    __block NSUInteger deferredIndex = 0;
+    __block BOOL nativeRemuxAllowed = NO, attemptedResolver = NO;
+    __block void (^askNext)(void) = nil;
+    __block dispatch_block_t finishNativeFallback = nil;
+
+    outer.cancelBlock = ^{
+        [inner cancel];
+        inner = nil;
+        askNext = nil;
+        finishNativeFallback = nil;
+    };
+    void (^finish)(TBPlaybackSource *, NSError *) = ^(TBPlaybackSource *result, NSError *error) {
+        inner = nil;
+        askNext = nil;
+        finishNativeFallback = nil;
+        outer.cancelBlock = nil;
+        if (!outer.isCancelled) completion(result, error);
+    };
+    void (^useInfo)(TBPlayerInfo *) = ^(TBPlayerInfo *info) {
+        TBMergePlayerMetadata(info, metadata);
+        source.info = info;
+        source.isLive = info.isLive;
+        source.progressiveURL = info.progressiveURL;
+        source.progressiveHeight = info.progressiveHeight;
+        source.progressiveUserAgent = info.mediaUserAgent;
+    };
+    BOOL (^tryRemux)(TBPlayerInfo *) = ^BOOL(TBPlayerInfo *info) {
+        if (mp4Only) return NO;
+        NSArray *variants = [self remuxVariantsForInfo:info];
+        if (!variants.count) return NO;
+        useInfo(info);
+        source.variants = variants;
+        TBAudioRendition *sound = [[TBAudioRendition alloc] init];
+        sound.groupId = @"dash";
+        sound.name = info.dashAudio.audioTrackName.length ? info.dashAudio.audioTrackName : @"Default";
+        sound.url = info.dashAudio.url;
+        sound.dash = info.dashAudio;
+        source.audioRenditions = @[sound];
+        finish(source, nil);
+        return YES;
+    };
+    void (^finishError)(void) = ^{
+        if (mp4Only) {
+            finish(nil, TBMakeError(TBErrorAPI, L(@"YouTube offers no MP4 version of this video.")));
+        } else if (rejectedInfo && ![metadata.status isEqualToString:@"OK"]) {
+            finish(nil, [self errorForInfo:rejectedInfo]);
+        } else {
+            finish(nil, lastError ?: [self errorForInfo:metadata]);
+        }
+    };
+    void (^loadHLS)(TBPlayerInfo *, dispatch_block_t) = ^(TBPlayerInfo *info, dispatch_block_t fallback) {
+        inner = [self fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent completion:^(NSArray *variants, NSArray *audio, NSError *error) {
             if (outer.isCancelled) return;
-            if (error || !variants.count) {
-                if (source.progressiveURL.length) { completion(source, nil); return; }   // (the MP4 will do)
-                completion(nil, error ?: TBMakeError(TBErrorBadResponse, L(@"The stream list could not be read.")));
+            if (!variants.count || error) {
+                lastError = error ?: TBMakeError(TBErrorBadResponse, L(@"The stream list could not be read."));
+                if (info.progressiveURL.length && !info.isLive) { useInfo(info); finish(source, nil); return; }
+                fallback();
                 return;
             }
+            useInfo(info);
             source.variants = variants;
             source.audioRenditions = audio;
-            completion(source, nil);
+            finish(source, nil);
         }];
     };
-
-    // step 2: the Android client (live streams get their HLS here, everything gets a progressive MP4)
-    void (^askAndroid)(void) = ^{
-        inner = [TBInnertube player:videoId client:TBClientAndroid completion:^(TBPlayerInfo *info, NSError *error) {
-            if (outer.isCancelled) return;
-            if (error && !source.info) { completion(nil, error); return; }
-            if (info && (!source.info || ![source.info isPlayable])) source.info = info;
-            if (info.progressiveURL.length && !source.progressiveURL.length) {
-                source.progressiveURL = info.progressiveURL;
-                source.progressiveHeight = info.progressiveHeight;
-            }
-            if (info.isLive) source.isLive = YES;
-            if (!preferProgressive && info.hlsManifestURL.length && !source.variants.count) { finishWithHLS(info.hlsManifestURL, TBClientAndroid); return; }
-            if (source.progressiveURL.length) { completion(source, nil); return; }
-            completion(nil, [self errorForInfo:source.info ?: info]);
-        }];
-    };
-
-    // the iOS client's adaptive MP4s as a remuxed stream - but only up to TBRemuxMaxSeconds, since without a PO token
-    // their URLs die after ~60 s; longer videos fall through to the Android progressive MP4
-    void (^shortRemuxOrAndroid)(TBPlayerInfo *) = ^(TBPlayerInfo *info) {
-        NSArray *variants = (info.lengthSeconds > 0 && info.lengthSeconds <= TBRemuxMaxSeconds) ? [self remuxVariantsForInfo:info] : @[];
-        if (variants.count) {
-            source.variants = variants;
-            TBAudioRendition *sound = [[TBAudioRendition alloc] init];
-            sound.groupId = @"dash";
-            sound.name = info.dashAudio.audioTrackName.length ? info.dashAudio.audioTrackName : @"Default";
-            sound.url = info.dashAudio.url;
-            sound.dash = info.dashAudio;
-            source.audioRenditions = @[ sound ];
-            completion(source, nil);
+    finishNativeFallback = ^{
+        if (outer.isCancelled) return;
+        if (!mp4Only && deferredIndex < deferredHLS.count) {
+            loadHLS(deferredHLS[deferredIndex++], finishNativeFallback);
             return;
         }
-        askAndroid();
+        if (nativeRemuxAllowed && tryRemux(dashInfo)) return;
+        finishError();
     };
 
-    // the resolver (yt-dlp on the user's computer / the Pi, address in Settings) hands back fresh, fully-serving URLs
-    // with codec and track metadata. It can recover playback even if InnerTube returned no usable tracks.
-    // Legacy resolvers can still replace URLs by itag. The resolver can be changed or disabled in Settings.
-    void (^resolverThenRemux)(TBPlayerInfo *) = ^(TBPlayerInfo *info) {
+    // The optional resolver can supply complete direct URLs independently of native player metadata.
+    void (^askResolver)(void) = ^{
+        attemptedResolver = YES;
         NSString *base = [TBSettings resolverBase];
-        if (!base.length || info.isLive) { shortRemuxOrAndroid(info); return; }
+        if (!base.length || metadata.isLive) {
+            if (clientIndex < clients.count && askNext) askNext();
+            else finishNativeFallback();
+            return;
+        }
         NSString *url = [NSString stringWithFormat:@"%@/resolve?id=%@", base, [TBUtils urlEncode:videoId]];
         inner = [TBHTTP request:@"GET" url:url headers:nil body:nil retries:0 completion:^(NSInteger status, NSData *data, NSDictionary *headers, NSError *error) {
             if (outer.isCancelled) return;
-            NSDictionary *j = (status == 200 && data.length) ? TBDict([TBUtils JSONObjectFromData:data]) : nil;
-            TBPlayerInfo *resolved=[TBResolver playerInfoFromResponse:j videoId:videoId];
-            if (resolved) {
-                resolved.captionTracks=info.captionTracks;resolved.viewCount=info.viewCount;resolved.resumePosition=info.resumePosition;
-                resolved.playbackUrl=info.playbackUrl;resolved.watchtimeUrl=info.watchtimeUrl;resolved.cpn=info.cpn;
-                source.info=resolved;source.isLive=resolved.isLive;
-                source.progressiveURL=resolved.progressiveURL;source.progressiveHeight=resolved.progressiveHeight;
-                if (resolved.hlsManifestURL.length && !preferProgressive) { finishWithHLS(resolved.hlsManifestURL,TBClientIOS);return; }
-                if (resolved.progressiveURL.length && preferProgressive) { completion(source,nil);return; }
-                NSArray *variants=[self remuxVariantsForInfo:resolved];
-                if (variants.count) {
-                    source.variants=variants;
-                    TBAudioRendition *sound=[[TBAudioRendition alloc] init];sound.groupId=@"dash";sound.name=@"Default";sound.url=resolved.dashAudio.url;sound.dash=resolved.dashAudio;
-                    source.audioRenditions=@[sound];completion(source,nil);return;
-                }
-                if (source.progressiveURL.length) { completion(source,nil);return; }
-                // Unsupported device qualities must not discard the original reason/fallback.
-                source.info=info;
-            }
-            if ([self patchDashFormatsIn:info withResolverFormats:TBDict(j[@"formats"])]) {
-                NSArray *variants = [self remuxVariantsForInfo:info];
-                if (variants.count) {
-                    source.variants = variants;
-                    TBAudioRendition *sound = [[TBAudioRendition alloc] init];
-                    sound.groupId = @"dash";
-                    sound.name = info.dashAudio.audioTrackName.length ? info.dashAudio.audioTrackName : @"Default";
-                    sound.url = info.dashAudio.url;
-                    sound.dash = info.dashAudio;
-                    source.audioRenditions = @[ sound ];
-                    TBLog(@"Resolver remux: %lu renditions for %@ (%.0fs, full length)", (unsigned long)variants.count, videoId, info.lengthSeconds);
-                    completion(source, nil);
-                    return;
-                }
-            }
-            TBLog(@"Resolver: no usable formats for %@ (%@), falling back", videoId, error ? error.localizedDescription : [NSString stringWithFormat:@"HTTP %ld", (long)status]);
-            shortRemuxOrAndroid(info);
-        }];
-    };
-
-    // step 1b: the iOS client fallback (if VisionOS did not yield a playable stream)
-    void (^askIOS)(TBPlayerInfo *) = ^(TBPlayerInfo *priorInfo) {
-        inner = [TBInnertube player:videoId client:TBClientIOS completion:^(TBPlayerInfo *info, NSError *error) {
-            if (outer.isCancelled) return;
-            if (error) { resolverThenRemux(priorInfo); return; }
-            source.info = info ?: priorInfo;
-            source.isLive = info.isLive;
-            if (info.progressiveURL.length) { source.progressiveURL = info.progressiveURL; source.progressiveHeight = info.progressiveHeight; }
-            if (![info.status isEqualToString:@"OK"]) { resolverThenRemux(info ?: priorInfo); return; }   // (the other client may be luckier)
-            if (info.isLive) { askAndroid(); return; }
-            if (info.hlsManifestURL.length && !preferProgressive) { finishWithHLS(info.hlsManifestURL, TBClientIOS); return; }
-            // the resolver (if its address is set) remuxes the whole video at full quality; otherwise only short clips
-            // remux and longer videos fall back to the Android progressive MP4 (un-tokened adaptive URLs die after ~60 s)
-            resolverThenRemux(info);
-        }];
-    };
-
-    // step 1a: the VisionOS client (returns full-length, uncapped adaptive MP4s with sidx byte ranges and HLS directly
-    // from YouTube in a single fast request without needing a PO token or waiting on the external resolver)
-    void (^askVisionOS)(void) = ^{
-        inner = [TBInnertube player:videoId client:TBClientVisionOS completion:^(TBPlayerInfo *vinfo, NSError *error) {
-            if (outer.isCancelled) return;
-            if (vinfo && [vinfo.status isEqualToString:@"OK"]) {
-                source.info = vinfo;
-                source.isLive = vinfo.isLive;
-                if (vinfo.progressiveURL.length) {
-                    source.progressiveURL = vinfo.progressiveURL;
-                    source.progressiveHeight = vinfo.progressiveHeight;
-                }
-                if (vinfo.isLive) {
-                    if (vinfo.hlsManifestURL.length && !preferProgressive) { finishWithHLS(vinfo.hlsManifestURL, TBClientVisionOS); return; }
-                    askAndroid();
-                    return;
-                }
-                if (!preferProgressive) {
-                    NSArray *variants = [self remuxVariantsForInfo:vinfo];
-                    if (variants.count) {
-                        source.variants = variants;
-                        TBAudioRendition *sound = [[TBAudioRendition alloc] init];
-                        sound.groupId = @"dash";
-                        sound.name = vinfo.dashAudio.audioTrackName.length ? vinfo.dashAudio.audioTrackName : @"Default";
-                        sound.url = vinfo.dashAudio.url;
-                        sound.dash = vinfo.dashAudio;
-                        source.audioRenditions = @[ sound ];
-                        TBLog(@"VisionOS remux: %lu renditions for %@ (%.0fs, full length)", (unsigned long)variants.count, videoId, vinfo.lengthSeconds);
-                        completion(source, nil);
-                        return;
-                    }
-                    if (vinfo.hlsManifestURL.length) { finishWithHLS(vinfo.hlsManifestURL, TBClientVisionOS); return; }
-                }
-            }
-            askIOS(vinfo);
-        }];
-    };
-
-    // Opt-in device regression check: recover a real stream with no native player metadata.
-    NSFileManager *files=[NSFileManager defaultManager];NSString *documents=[TBUtils documentsPath];
-    if([files fileExistsAtPath:[documents stringByAppendingPathComponent:@"debug"]] && [files fileExistsAtPath:[documents stringByAppendingPathComponent:@"force-resolver"]]){resolverThenRemux(nil);return outer;}
-    if (preferProgressive) {
-        inner = [TBInnertube player:videoId client:TBClientAndroid completion:^(TBPlayerInfo *info, NSError *error) {
-            if (outer.isCancelled) return;
-            if (info && [info.status isEqualToString:@"OK"] && info.progressiveURL.length) {
-                source.info = info;
-                source.isLive = info.isLive;
-                source.progressiveURL = info.progressiveURL;
-                source.progressiveHeight = info.progressiveHeight;
-                completion(source, nil);
+            NSDictionary *response = (status == 200 && data.length) ? TBDict([TBUtils JSONObjectFromData:data]) : nil;
+            TBPlayerInfo *resolved = [TBResolver playerInfoFromResponse:response videoId:videoId];
+            if (resolved.progressiveURL.length && !resolved.isLive) {
+                useInfo(resolved);
+                finish(source, nil);
                 return;
             }
-            askVisionOS();
+            dispatch_block_t next = ^{
+                if (tryRemux(resolved)) return;
+                if (!mp4Only && [self patchDashFormatsIn:dashInfo withResolverFormats:TBDict(response[@"formats"])] && tryRemux(dashInfo)) return;
+                TBLog(@"Resolver: no usable formats for %@ (%@)", videoId, error.localizedDescription ?: [NSString stringWithFormat:@"HTTP %ld", (long)status]);
+                // The debug force-resolver path has not tried the native clients yet.
+                if (clientIndex < clients.count && askNext) { askNext(); return; }
+                finishNativeFallback();
+            };
+            if (!mp4Only && resolved.hlsManifestURL.length) {
+                if (!resolved.mediaUserAgent.length) resolved.mediaUserAgent = [TBInnertube userAgentForClient:TBClientIOS];
+                loadHLS(resolved, next);
+            } else {
+                next();
+            }
         }];
-        return outer;
+    };
+
+    // Try a bounded sequence of current clients. Each successful response is usable only if it contains a
+    // compatible direct stream; missing/cipher-only URLs and failed manifests advance to the next profile.
+    askNext = ^{
+        if (outer.isCancelled) return;
+        if (clientIndex >= clients.count) {
+            if (!preferProgressive && nativeRemuxAllowed && tryRemux(dashInfo)) return;
+            if (!attemptedResolver) askResolver();
+            else finishNativeFallback();
+            return;
+        }
+        TBClient client = [clients[clientIndex++] integerValue];
+        inner = [TBInnertube player:videoId client:client completion:^(TBPlayerInfo *info, NSError *error) {
+            if (outer.isCancelled) return;
+            if (error) lastError = error;
+            if (!info) { askNext(); return; }
+
+            TBMergePlayerMetadata(info, metadata);
+            if (!metadata || [info.status isEqualToString:@"OK"]) metadata = info;
+            if (info.isLive || info.isLiveContent) {
+                // The Android client remains an additional HLS source for live broadcasts.
+                if (![clients containsObject:@(TBClientAndroid)]) [clients addObject:@(TBClientAndroid)];
+            }
+            if (![info.status isEqualToString:@"OK"]) {
+                if (!rejectedInfo || (!rejectedInfo.statusReason.length && info.statusReason.length)) rejectedInfo = info;
+                askNext();
+                return;
+            }
+            dispatch_block_t tryAlternatives = ^{
+                if (!mp4Only && !dashInfo && !info.isLive && [self remuxVariantsForInfo:info].count) {
+                    dashInfo = info;
+                    nativeRemuxAllowed = client == TBClientVisionOS || (info.lengthSeconds > 0 && info.lengthSeconds <= TBRemuxMaxSeconds);
+                }
+                if (!mp4Only && info.hlsManifestURL.length) {
+                    if (!preferProgressive || info.isLive) { loadHLS(info, askNext); return; }
+                    [deferredHLS addObject:info];
+                }
+                askNext();
+            };
+            if (info.progressiveURL.length && !info.isLive) {
+                // A direct URL can still be refused by the CDN. A HEAD request avoids buffering any video bytes.
+                // Some servers do not implement HEAD, so only definite rejections abandon the candidate.
+                NSDictionary *headers = info.mediaUserAgent.length ? @{@"User-Agent": info.mediaUserAgent} : nil;
+                inner = [TBHTTP request:@"HEAD" url:info.progressiveURL headers:headers body:nil retries:0 completion:^(NSInteger status, NSData *data, NSDictionary *responseHeaders, NSError *probeError) {
+                    if (outer.isCancelled) return;
+                    if (status == 401 || status == 403 || status == 404 || status == 410) {
+                        TBLog(@"Playback: direct MP4 refused (HTTP %ld), trying fallback", (long)status);
+                        info.progressiveURL = nil;
+                        info.progressiveHeight = 0;
+                        tryAlternatives();
+                        return;
+                    }
+                    useInfo(info);
+                    finish(source, nil);
+                }];
+                return;
+            }
+            tryAlternatives();
+        }];
+    };
+
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *documents = [TBUtils documentsPath];
+    if ([files fileExistsAtPath:[documents stringByAppendingPathComponent:@"debug"]] &&
+        [files fileExistsAtPath:[documents stringByAppendingPathComponent:@"force-resolver"]]) {
+        askResolver();
+    } else {
+        askNext();
     }
-    askVisionOS();
     return outer;
 }
 
@@ -348,15 +396,16 @@ static NSDictionary *TBParseAttributes(NSString *list)
 + (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats
 {
     if (!formats.count || !info.dashAudio) return NO;
-    NSString *audioURL = TBStr(formats[[NSString stringWithFormat:@"%ld", (long)info.dashAudio.itag]]);
+    NSString *audioURL = [TBResolver streamURL:formats[[NSString stringWithFormat:@"%ld", (long)info.dashAudio.itag]]];
     if (!audioURL.length) return NO;   // no fresh audio of the right itag -> cannot remux
-    info.dashAudio.url = audioURL;
     NSMutableArray *kept = [NSMutableArray array];
     for (TBDashFormat *d in info.dashVideo) {
-        NSString *u = TBStr(formats[[NSString stringWithFormat:@"%ld", (long)d.itag]]);
-        if (u.length) { d.url = u; [kept addObject:d]; }
+        NSString *u = [TBResolver streamURL:formats[[NSString stringWithFormat:@"%ld", (long)d.itag]]];
+        if (u.length) { d.url = u; d.httpHeaders = nil; [kept addObject:d]; }
     }
     if (!kept.count) return NO;
+    info.dashAudio.url = audioURL;
+    info.dashAudio.httpHeaders = nil;
     info.dashVideo = kept;
     return YES;
 }
@@ -406,12 +455,12 @@ static NSDictionary *TBParseAttributes(NSString *list)
     for (TBVariant *v in ordered) if (v.audioGroup.length) [groupsUsed addObject:v.audioGroup];
     for (TBAudioRendition *r in audio) {
         if (![groupsUsed containsObject:r.groupId]) continue;
-        NSString *proxied = r.dash ? [proxy proxyURLForDashFormat:r.dash] : [proxy proxyURLForURL:[NSURL URLWithString:r.url]];
+        NSString *proxied = r.dash ? [proxy proxyURLForDashFormat:r.dash] : [proxy proxyURLForURL:[NSURL URLWithString:r.url] userAgent:r.mediaUserAgent];
         if (!proxied) continue;
         [text appendFormat:@"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"%@\",NAME=\"%@\",DEFAULT=YES,AUTOSELECT=YES,URI=\"%@\"\n", r.groupId, r.name ?: @"Default", proxied];
     }
     for (TBVariant *v in ordered) {
-        NSString *proxied = v.dash ? [proxy proxyURLForDashFormat:v.dash] : [proxy proxyURLForURL:[NSURL URLWithString:v.url]];
+        NSString *proxied = v.dash ? [proxy proxyURLForDashFormat:v.dash] : [proxy proxyURLForURL:[NSURL URLWithString:v.url] userAgent:v.mediaUserAgent];
         if (!proxied) continue;
         [text appendFormat:@"#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%ld", (long)MAX(v.bandwidth, (NSInteger)100000)];
         if (v.width > 0 && v.height > 0) [text appendFormat:@",RESOLUTION=%ldx%ld", (long)v.width, (long)v.height];
@@ -422,11 +471,10 @@ static NSDictionary *TBParseAttributes(NSString *list)
     return text;
 }
 
-+ (TBHTTPTask *)progressiveForVideo:(NSString *)videoId completion:(void (^)(NSString *, NSInteger, NSError *))completion
++ (TBHTTPTask *)progressiveForVideo:(NSString *)videoId completion:(void (^)(NSString *, NSInteger, NSString *, NSError *))completion
 {
-    return [TBInnertube player:videoId client:TBClientAndroid completion:^(TBPlayerInfo *info, NSError *error) {
-        if (info.progressiveURL.length) completion(info.progressiveURL, info.progressiveHeight, nil);
-        else completion(nil, 0, error ?: TBMakeError(TBErrorAPI, L(@"YouTube offers no MP4 version of this video.")));
+    return [self resolveVideo:videoId preferProgressive:YES mp4Only:YES completion:^(TBPlaybackSource *source, NSError *error) {
+        completion(source.progressiveURL, source.progressiveHeight, source.progressiveUserAgent, error);
     }];
 }
 
@@ -459,7 +507,7 @@ static NSDictionary *TBParseAttributes(NSString *list)
     }
     if (source.progressiveURL.length) {
         if (title) *title = source.progressiveHeight > 0 ? [NSString stringWithFormat:@"%ldp", (long)source.progressiveHeight] : L(@"Video");
-        NSString *url = [proxy proxyURLForMP4URL:[NSURL URLWithString:source.progressiveURL]];
+        NSString *url = [proxy proxyURLForMP4URL:[NSURL URLWithString:source.progressiveURL] userAgent:source.progressiveUserAgent];
         return url ? [NSURL URLWithString:url] : nil;
     }
     return nil;

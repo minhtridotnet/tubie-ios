@@ -3,6 +3,7 @@
 #import "TBSettings.h"
 #import "TBUtils.h"
 #import "TBCommon.h"
+#import "TBResolver.h"
 
 NSString * const TBSearchFilterVideos    = @"EgIQAQ%3D%3D";
 NSString * const TBSearchFilterChannels  = @"EgIQAg%3D%3D";
@@ -16,13 +17,6 @@ NSString * const TBBrowseSports = @"UCEgdi0XIXXZ-qJOFPf4JSKw";
 NSString * const TBBrowseLive   = @"UC4R8DWoMoI7CAwX8_LjQHig";
 
 static NSString * const TBInnertubeBase = @"https://www.youtube.com/youtubei/v1/";
-
-// (the versions the clients had in spring 2025; YouTube keeps serving older versions for years)
-static NSString * const TBWebVersion      = @"2.20250312.04.00";
-static NSString * const TBIOSVersion      = @"20.10.4";
-static NSString * const TBAndroidVersion  = @"20.10.38";
-static NSString * const TBTVVersion       = @"7.20250209.19.00";
-static NSString * const TBVisionOSVersion = @"0.1";
 
 static NSString *sVisitorData = nil;
 
@@ -525,70 +519,7 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
 
 + (NSString *)userAgentForClient:(TBClient)client
 {
-    switch (client) {
-        case TBClientIOS: return [NSString stringWithFormat:@"com.google.ios.youtube/%@ (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", TBIOSVersion];
-        case TBClientAndroid: return [NSString stringWithFormat:@"com.google.android.youtube/%@ (Linux; U; Android 11) gzip", TBAndroidVersion];
-        case TBClientTV: return @"Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36";
-        case TBClientVisionOS: return @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
-        default: return @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
-    }
-}
-
-+ (NSDictionary *)contextForClient:(TBClient)client
-{
-    NSMutableDictionary *c = [NSMutableDictionary dictionary];
-    c[@"hl"] = [TBSettings contentLanguage];
-    c[@"gl"] = [TBSettings contentRegion];
-    switch (client) {
-        case TBClientIOS:
-            c[@"clientName"] = @"IOS";
-            c[@"clientVersion"] = TBIOSVersion;
-            c[@"deviceMake"] = @"Apple";
-            c[@"deviceModel"] = @"iPhone16,2";
-            c[@"osName"] = @"iPhone";
-            c[@"osVersion"] = @"18.3.2.22D82";
-            break;
-        case TBClientAndroid:
-            c[@"clientName"] = @"ANDROID";
-            c[@"clientVersion"] = TBAndroidVersion;
-            c[@"androidSdkVersion"] = @30;
-            c[@"osName"] = @"Android";
-            c[@"osVersion"] = @"11";
-            break;
-        case TBClientTV:
-            c[@"clientName"] = @"TVHTML5";
-            c[@"clientVersion"] = TBTVVersion;
-            c[@"platform"] = @"TV";
-            c[@"deviceMake"] = @"Samsung";
-            c[@"deviceModel"] = @"SmartTV";
-            c[@"osName"] = @"Tizen";
-            c[@"osVersion"] = @"6.0";
-            break;
-        case TBClientVisionOS:
-            c[@"clientName"] = @"VISIONOS";
-            c[@"clientVersion"] = TBVisionOSVersion;
-            c[@"deviceMake"] = @"Apple";
-            c[@"deviceModel"] = @"RealityDevice14,1";
-            c[@"osName"] = @"visionOS";
-            c[@"osVersion"] = @"1.0.21N305";
-            break;
-        default:
-            c[@"clientName"] = @"WEB";
-            c[@"clientVersion"] = TBWebVersion;
-            break;
-    }
-    return @{ @"client": c };
-}
-
-+ (NSString *)clientNumber:(TBClient)client
-{
-    switch (client) {
-        case TBClientIOS: return @"5";
-        case TBClientAndroid: return @"3";
-        case TBClientTV: return @"85";
-        case TBClientVisionOS: return @"101";
-        default: return @"1";
-    }
+    return [TBPlayerClient userAgentForClient:client];
 }
 
 + (TBHTTPTask *)call:(NSString *)endpoint body:(NSDictionary *)body client:(TBClient)client
@@ -601,14 +532,13 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
           completion:(void (^)(NSDictionary *response, NSError *error))completion
 {
     NSMutableDictionary *full = [body mutableCopy] ?: [NSMutableDictionary dictionary];
-    NSMutableDictionary *context = [[self contextForClient:client] mutableCopy];
+    NSString *language = [TBSettings contentLanguage];
+    NSMutableDictionary *context = [[TBPlayerClient contextForClient:client language:language region:[TBSettings contentRegion]] mutableCopy];
     NSMutableDictionary *clientDict = [context[@"client"] mutableCopy];
-    NSString *version = clientDict[@"clientVersion"];
-    NSMutableDictionary *headers = [@{ @"User-Agent": [self userAgentForClient:client],
-                                       @"X-YouTube-Client-Name": [self clientNumber:client],
-                                       @"X-YouTube-Client-Version": version,
-                                       @"Origin": @"https://www.youtube.com",
-                                       @"Accept-Language": [TBSettings contentLanguage] } mutableCopy];
+    NSMutableDictionary *headers = [[TBPlayerClient headersForClient:client language:language] mutableCopy];
+    if (client == TBClientWebEmbedded && [endpoint isEqualToString:@"player"]) {
+        headers[@"Referer"] = [NSString stringWithFormat:@"https://www.youtube.com/embed/%@", [TBUtils urlEncode:TBStr(body[@"videoId"]) ?: @""]];
+    }
     if (token.length) {
         headers[@"Authorization"] = [NSString stringWithFormat:@"Bearer %@", token];
     } else {
@@ -1263,26 +1193,17 @@ static NSString *TBGenerateCPN(void)
     info.shortDescription = TBStr(details[@"shortDescription"]);
     info.thumbnailURL = TBThumbnailURL(details[@"thumbnail"]);
     NSDictionary *streaming = TBDict(response[@"streamingData"]);
-    info.hlsManifestURL = TBStr(streaming[@"hlsManifestUrl"]);
-    // progressive MP4 with sound: the tallest up to 720p
-    NSInteger bestHeight = 0;
-    for (id f in TBArr(streaming[@"formats"])) {
-        NSDictionary *format = TBDict(f);
-        NSString *url = TBStr(format[@"url"]);
-        NSString *mime = TBStr(format[@"mimeType"]) ?: @"";
-        NSInteger height = TBInt(format[@"height"]);
-        if (!url.length || ![mime hasPrefix:@"video/mp4"] || [mime rangeOfString:@"avc1"].location == NSNotFound) continue;
-        if (height > 720 || height <= bestHeight) continue;
-        bestHeight = height;
-        info.progressiveURL = url;
-        info.progressiveHeight = height;
-    }
+    info.hlsManifestURL = [TBResolver streamURL:streaming[@"hlsManifestUrl"]];
+    NSDictionary *progressive = [TBPlayerClient progressiveFormatFromFormats:TBArr(streaming[@"formats"])];
+    info.progressiveURL = [TBPlayerClient directURLForFormat:progressive];
+    info.progressiveHeight = TBInt(progressive[@"height"]);
+    if (info.progressiveURL.length && !info.progressiveHeight && TBInt(progressive[@"itag"]) == 18) info.progressiveHeight = 360;
     // adaptive MP4 files (DASH): H.264 pictures, AAC-LC sound - the media proxy remuxes them when there is no HLS
     NSMutableArray *dashVideo = [NSMutableArray array];
     NSMutableArray *dashAudio = [NSMutableArray array];
     for (id f in TBArr(streaming[@"adaptiveFormats"])) {
         NSDictionary *format = TBDict(f);
-        NSString *url = TBStr(format[@"url"]);
+        NSString *url = [TBPlayerClient directURLForFormat:format];
         NSString *mime = TBStr(format[@"mimeType"]) ?: @"";
         NSDictionary *initRange = TBDict(format[@"initRange"]), *indexRange = TBDict(format[@"indexRange"]);
         if (!url.length || !initRange || !indexRange) continue;
@@ -1354,12 +1275,13 @@ static NSString *TBGenerateCPN(void)
     NSDictionary *mediaHeaders = @{ @"User-Agent": [self userAgentForClient:client] };
     void (^attachHeaders)(TBPlayerInfo *) = ^(TBPlayerInfo *info) {
         if (!info) return;
+        info.mediaUserAgent = mediaHeaders[@"User-Agent"];
         for (TBDashFormat *d in info.dashVideo) if (!d.httpHeaders.count) d.httpHeaders = mediaHeaders;
         if (info.dashAudio && !info.dashAudio.httpHeaders.count) info.dashAudio.httpHeaders = mediaHeaders;
     };
     void (^authenticatedFallback)(TBPlayerInfo *, NSError *) = ^(TBPlayerInfo *anonInfo, NSError *anonError) {
         if (outer.isCancelled) return;
-        if (![[TBAccount shared] isSignedIn] || client == TBClientVisionOS || client == TBClientAndroid) {
+        if (![[TBAccount shared] isSignedIn] || client == TBClientVisionOS || client == TBClientAndroid || client == TBClientIOSProducer || client == TBClientWebEmbedded) {
             completion(anonInfo, anonError);
             return;
         }
@@ -1390,7 +1312,7 @@ static NSString *TBGenerateCPN(void)
             else completion(info, error);
         }];
     };
-    if (client == TBClientVisionOS) {
+    if (client == TBClientVisionOS || client == TBClientIOSProducer || client == TBClientWebEmbedded || client == TBClientAndroid) {
         visitorTask = [self ensureVisitorData:^(NSString *visitorData) {
             if (outer.isCancelled) return;
             anonymous(nil, nil, NO);

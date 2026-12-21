@@ -21,6 +21,9 @@
 // http://127.0.0.1:<port>/<secret>/... for a playlist, a segment or a media file; nil when the server is down
 - (NSString *)proxyURLForURL:(NSURL *)url;
 - (NSString *)proxyURLForMP4URL:(NSURL *)url;
+// Optional media User-Agent follows the URL through playlist and segment requests.
+- (NSString *)proxyURLForURL:(NSURL *)url userAgent:(NSString *)userAgent;
+- (NSString *)proxyURLForMP4URL:(NSURL *)url userAgent:(NSString *)userAgent;
 
 // The same for a playlist the app wrote itself (the master playlist with the renditions the device can play).
 // URIs in the text must already be proxy URLs.

@@ -1,16 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "TBHTTP.h"
 #import "TBModels.h"
-
-// Which of YouTube's own clients a request pretends to be. Browsing uses the web client (rich, readable JSON);
-// playback uses the phone clients: they get stream URLs that need no deciphering (see TBPlayback).
-typedef NS_ENUM(NSInteger, TBClient) {
-    TBClientWeb = 0,
-    TBClientIOS,
-    TBClientAndroid,
-    TBClientTV,
-    TBClientVisionOS,
-};
+#import "TBPlayerClient.h"
 
 // A page of items (TBVideo, TBChannel, TBPlaylist, TBShelf) and the token of the next page (nil = the last one)
 typedef void (^TBItemsCompletion)(NSArray *items, NSString *continuation, NSError *error);

@@ -5,6 +5,7 @@
 
 @interface TBMediaProxy (PlaylistTests)
 - (NSString *)rewritePlaylist:(NSString *)text baseURL:(NSURL *)base viaDirectory:(BOOL)directory ;
+- (NSString *)rewritePlaylist:(NSString *)text baseURL:(NSURL *)base viaDirectory:(BOOL)directory userAgent:(NSString *)userAgent;
 - (void)serveTarget:(NSString *)target method:(NSString *)method headers:(NSDictionary *)headers to:(int)fd;
 @end
 
@@ -15,6 +16,7 @@
 @implementation TBTestProxy
 - (void)relayURL:(NSURL *)url method:(NSString *)method headers:(NSDictionary *)headers viaDirectory:(BOOL)directory label:(NSString *)label expectedType:(NSString *)expectedType to:(int)fd {
     self.observedURL = url;
+    self.observedHeaders = headers;
 }
 @end
 
@@ -40,7 +42,7 @@ int main(void) {
         [p proxyURLForURL:old];
         NSURL *base = [NSURL URLWithString:@"https://cdn.example/new/manifest?token=one"];
         NSString *input = @"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:6,\nsegment.ts?token=two\nplaylist.m3u8\nhttps://other.example/seg.ts\n";
-        NSString *output = [p rewritePlaylist:input baseURL:base viaDirectory:YES ];
+        NSString *output = [p rewritePlaylist:input baseURL:base viaDirectory:YES userAgent:@"fixture-client"];
         NSCAssert([output rangeOfString:@"#EXT-X-MAP:"].location != NSNotFound, @"Initialization segment tag must survive");
         NSMutableArray *media = [NSMutableArray array];
         NSRegularExpression *uri = [NSRegularExpression regularExpressionWithPattern:@"URI=\"([^\"]+)\"" options:0 error:NULL];
@@ -58,6 +60,14 @@ int main(void) {
         
         Resolve(p,media[1],@"https://cdn.example/new/playlist.m3u8");
         Resolve(p,media[2],@"https://other.example/seg.ts");
+        NSCAssert([p.observedHeaders[@"user-agent"] isEqualToString:@"fixture-client"], @"Nested media must inherit the registered User-Agent");
+        NSString *first = [p proxyURLForMP4URL:old userAgent:@"first-client"];
+        NSString *second = [p proxyURLForMP4URL:old userAgent:@"second-client"];
+        NSCAssert(![first isEqualToString:second], @"Different media clients must not share a proxy entry");
+        Resolve(p,first,old.absoluteString);
+        NSCAssert([p.observedHeaders[@"user-agent"] isEqualToString:@"first-client"], @"MP4 fetch must keep its own User-Agent");
+        Resolve(p,second,old.absoluteString);
+        NSCAssert([p.observedHeaders[@"user-agent"] isEqualToString:@"second-client"], @"Second MP4 fetch must keep its own User-Agent");
         
         
         [p setValue:@(-1) forKey:@"listenFD"];

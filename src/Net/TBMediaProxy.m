@@ -27,6 +27,8 @@ typedef NS_ENUM(NSInteger, TBProxyEntryKind) {
 @interface TBProxyEntry : NSObject
 @property (nonatomic) TBProxyEntryKind kind;
 @property (nonatomic, strong) NSURL *url;
+@property (nonatomic, copy) NSString *mediaUserAgent;
+@property (nonatomic, copy) NSString *registryKey;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, strong) TBDashFormat *dash;
 @property (nonatomic, strong) TBDashIndex *index;     // read on the first request (under @synchronized (entry))
@@ -296,6 +298,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
 - (NSString *)addEntry:(TBProxyEntry *)entry key:(NSString *)key
 {
     NSString *ident = [NSString stringWithFormat:@"%lu", (unsigned long)++self.nextId];
+    entry.registryKey = key;
     self.entries[ident] = entry;
     if (key) self.idsByURL[key] = ident;
     NSMutableArray *order = entry.kind == TBProxyEntryFile ? self.fileOrder : self.playlistOrder;
@@ -304,9 +307,8 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     while (order.count > limit) {
         NSString *old = order[0];
         TBProxyEntry *e = self.entries[old];
-        if (e.url) {
-            NSString *prefix = e.kind == TBProxyEntryFile ? @"u:" : (e.kind == TBProxyEntryDash ? @"x:" : @"d:");
-            [self.idsByURL removeObjectForKey:[prefix stringByAppendingString:e.kind == TBProxyEntryDash ? e.dash.url : e.url.absoluteString]];
+        if (e.registryKey && [self.idsByURL[e.registryKey] isEqualToString:old]) {
+            [self.idsByURL removeObjectForKey:e.registryKey];
         }
         [self.entries removeObjectForKey:old];
         [order removeObjectAtIndex:0];
@@ -316,21 +318,29 @@ static BOOL TBProxyPortAnswers(uint16_t port)
 
 - (NSString *)proxyURLForURL:(NSURL *)url
 {
-    return [self proxyURLForURL:url asPlaylist:[[url.path lowercaseString] hasSuffix:@".m3u8"]];
+    return [self proxyURLForURL:url userAgent:nil];
 }
 
-- (NSString *)proxyURLForURL:(NSURL *)url asPlaylist:(BOOL)playlist
+- (NSString *)proxyURLForURL:(NSURL *)url userAgent:(NSString *)userAgent
+{
+    return [self proxyURLForURL:url asPlaylist:[[url.path lowercaseString] hasSuffix:@".m3u8"] userAgent:userAgent];
+}
+
+- (NSString *)proxyURLForURL:(NSURL *)url asPlaylist:(BOOL)playlist userAgent:(NSString *)userAgent
 {
     NSString *absolute = url.absoluteString;
     if (!absolute.length || !url.host.length) return nil;
+    if (userAgent.length && [userAgent rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) userAgent = nil;
     @synchronized (self) {
         if (self.listenFD < 0) return nil;
         NSString *key = [(playlist ? @"d:" : @"u:") stringByAppendingString:absolute];
+        if (userAgent.length) key = [key stringByAppendingFormat:@"\n%@", userAgent];
         NSString *ident = self.idsByURL[key];
         if (!ident) {
             TBProxyEntry *entry = [[TBProxyEntry alloc] init];
             entry.kind = playlist ? TBProxyEntryDirectory : TBProxyEntryFile;
             entry.url = url;
+            entry.mediaUserAgent = userAgent;
             ident = [self addEntry:entry key:key];
         }
         if (playlist) {
@@ -346,7 +356,12 @@ static BOOL TBProxyPortAnswers(uint16_t port)
 
 - (NSString *)proxyURLForMP4URL:(NSURL *)url
 {
-    NSString *proxied = [self proxyURLForURL:url];
+    return [self proxyURLForMP4URL:url userAgent:nil];
+}
+
+- (NSString *)proxyURLForMP4URL:(NSURL *)url userAgent:(NSString *)userAgent
+{
+    NSString *proxied = [self proxyURLForURL:url asPlaylist:NO userAgent:userAgent];
     return [[proxied stringByDeletingPathExtension] stringByAppendingPathExtension:@"mp4"];
 }
 
@@ -371,6 +386,12 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     @synchronized (self) {
         if (self.listenFD < 0) return nil;
         NSString *key = [@"x:" stringByAppendingString:format.url];
+        for (NSString *name in format.httpHeaders) {
+            if ([[name lowercaseString] isEqualToString:@"user-agent"]) {
+                key = [key stringByAppendingFormat:@"\n%@", format.httpHeaders[name]];
+                break;
+            }
+        }
         NSString *ident = self.idsByURL[key];
         TBProxyEntry *entry = ident ? self.entries[ident] : nil;
         if (!ident || !entry) {
@@ -461,9 +482,13 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         return;
     }
     NSString *label = [NSString stringWithFormat:@"%@/%@", kind, parts[3]];
+    // The registered media client supplies the User-Agent; only the player's byte-range headers are relayed.
+    NSMutableDictionary *relayHeaders = [headers mutableCopy];
+    [relayHeaders removeObjectForKey:@"user-agent"];
+    if (entry.mediaUserAgent.length) relayHeaders[@"user-agent"] = entry.mediaUserAgent;
     if (entry.kind == TBProxyEntryFile && [kind isEqualToString:@"u"]) {
         NSString *expectedType = [rest isEqualToString:@"file.mp4"] ? @"video/mp4" : nil;
-        [self relayURL:entry.url method:method headers:headers viaDirectory:NO label:label expectedType:expectedType to:fd];
+        [self relayURL:entry.url method:method headers:relayHeaders viaDirectory:NO label:label expectedType:expectedType to:fd];
         return;
     }
     if (entry.kind == TBProxyEntryDash && [kind isEqualToString:@"x"]) {
@@ -482,7 +507,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
             url = [[NSURL URLWithString:rest relativeToURL:entry.url] absoluteURL];
             if (!url.host.length) { TBSendStatus(fd, 404); return; }
         }
-        [self relayURL:url method:method headers:headers viaDirectory:YES label:label expectedType:nil to:fd];
+        [self relayURL:url method:method headers:relayHeaders viaDirectory:YES label:label expectedType:nil to:fd];
         return;
     }
     [self countServed:@"HTTP 404" bytes:0];
@@ -511,6 +536,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         BOOL playlistByName = [[url.path lowercaseString] hasSuffix:@".m3u8"];
         NSMutableDictionary *h = [NSMutableDictionary dictionary];
         h[@"Accept"] = @"*/*";
+        if ([playerHeaders[@"user-agent"] length]) h[@"User-Agent"] = playerHeaders[@"user-agent"];
         if (!playlistByName) {
             if (playerHeaders[@"range"]) h[@"Range"] = playerHeaders[@"range"];
             if (playerHeaders[@"if-range"]) h[@"If-Range"] = playerHeaders[@"if-range"];
@@ -594,7 +620,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         if (playlist) {
             if (failure) { TBLog(@"Media proxy: playlist %@ failed: %@", url.host, failure.localizedDescription); [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return; }
             NSString *text = [[NSString alloc] initWithData:collected encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:collected encoding:NSISOLatin1StringEncoding] ?: @"";
-            NSString *rewritten = [self rewritePlaylist:text baseURL:url viaDirectory:viaDirectory];
+            NSString *rewritten = [self rewritePlaylist:text baseURL:url viaDirectory:viaDirectory userAgent:playerHeaders[@"user-agent"]];
             if (self.logRequests) TBLog(@"Proxy playlist from %@: %lu bytes, status %ld, %lu lines", url.host, (unsigned long)collected.length, (long)playlistStatus, (unsigned long)[rewritten componentsSeparatedByString:@"\n"].count);
             [self sendPlaylist:rewritten method:method to:fd];
             return;
@@ -751,6 +777,11 @@ static BOOL TBProxyPortAnswers(uint16_t port)
 // playlists carry #EXT-X-DATERANGE, #EXT-X-CUEPOINT and #EXT-X-PROGRAM-DATE-TIME lines on every reload.
 - (NSString *)rewritePlaylist:(NSString *)text baseURL:(NSURL *)base viaDirectory:(BOOL)viaDirectory
 {
+    return [self rewritePlaylist:text baseURL:base viaDirectory:viaDirectory userAgent:nil];
+}
+
+- (NSString *)rewritePlaylist:(NSString *)text baseURL:(NSURL *)base viaDirectory:(BOOL)viaDirectory userAgent:(NSString *)userAgent
+{
     static NSRegularExpression *uriAttribute;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -773,7 +804,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
             NSMutableString *m = [t mutableCopy];
             for (NSTextCheckingResult *r in [found reverseObjectEnumerator]) {
                 NSURL *abs = [[NSURL URLWithString:[t substringWithRange:[r rangeAtIndex:1]] relativeToURL:base] absoluteURL];
-                NSString *proxied = abs ? [self proxyURLForURL:abs] : nil;
+                NSString *proxied = abs ? [self proxyURLForURL:abs userAgent:userAgent] : nil;
                 if (proxied) [m replaceCharactersInRange:[r rangeAtIndex:1] withString:proxied];
             }
             [out addObject:m];
@@ -786,13 +817,13 @@ static BOOL TBProxyPortAnswers(uint16_t port)
             [t rangeOfString:@".."].location == NSNotFound) {
             // Anchor relative segments to the final URL after any CDN redirect.
             // Reuse one directory entry even for extensionless manifests.
-            NSString *directory = [self proxyURLForURL:base asPlaylist:YES];
+            NSString *directory = [self proxyURLForURL:base asPlaylist:YES userAgent:userAgent];
             NSURL *local = directory ? [[NSURL URLWithString:t relativeToURL:[NSURL URLWithString:directory]] absoluteURL] : nil;
             [out addObject:local.absoluteString ?: t];
             continue;
         }
         NSURL *abs = [[NSURL URLWithString:t relativeToURL:base] absoluteURL];
-        [out addObject:(abs ? [self proxyURLForURL:abs] : nil) ?: t];
+        [out addObject:(abs ? [self proxyURLForURL:abs userAgent:userAgent] : nil) ?: t];
     }
     if (media) self.adBreakActive = ad;
     return [[out componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];

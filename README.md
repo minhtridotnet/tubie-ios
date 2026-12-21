@@ -36,7 +36,7 @@ iOS 5 uses the bundled PSTCollectionView grid and a pull-to-refresh fallback. Ea
 
 ## How it works
 
-Browsing uses YouTube's InnerTube API. Playback first requests native streams, then tries the configured resolver when YouTube does not provide a usable source. The default resolver is `http://192.168.1.100:8730/yt`; it receives video IDs, not your Google account token. You can change or disable it in Settings.
+Browsing uses YouTube's InnerTube API. Playback tries current client profiles, preferring direct H.264/AAC MP4 when available. Compatible HLS, adaptive MP4 and the configured resolver provide additional playback options. The default resolver is `http://192.168.1.100:8730/yt`; it receives video IDs, not your Google account token. You can change or disable it in Settings.
 
 The local media proxy provides modern TLS and converts H.264/AAC adaptive MP4 fragments into streams the iOS 6 player can decode. Rich resolver metadata can provide complete tracks even after a native bot-check response. Playback still depends on YouTube allowing the server to access that video; account sign-in alone does not guarantee that every playback check will pass.
 

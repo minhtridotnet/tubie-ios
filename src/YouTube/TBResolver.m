@@ -41,6 +41,10 @@ static NSInteger TBResolverInteger(id value) { return (NSInteger)MIN((double)NSI
     info.progressiveURL=[self streamURL:response[@"playUrl"]];
     info.progressiveHeight=TBResolverInteger(response[@"playHeight"]);
     info.hlsManifestURL=[self streamURL:response[@"hlsUrl"]];
+    NSDictionary *mediaHeaders = [self mediaHeaders:response[@"httpHeaders"]];
+    for (NSString *name in mediaHeaders) {
+        if ([[name lowercaseString] isEqualToString:@"user-agent"]) info.mediaUserAgent = mediaHeaders[name];
+    }
     NSArray *raw=[response[@"adaptiveFormats"] isKindOfClass:[NSArray class]] ? response[@"adaptiveFormats"] : @[];
     NSMutableArray *videos=[NSMutableArray array]; TBDashFormat *audio=nil;
     for (id object in raw) {

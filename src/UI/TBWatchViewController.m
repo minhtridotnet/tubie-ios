@@ -786,7 +786,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
     if (source.progressiveURL.length) return;
-    self.speedTask = [TBPlayback progressiveForVideo:videoId completion:^(NSString *url, NSInteger height, NSError *error) {
+    self.speedTask = [TBPlayback progressiveForVideo:videoId completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *error) {
         TBWatchViewController *s = weakSelf;
         if (!s || s.source != source) return;
         s.speedTask = nil;
@@ -801,6 +801,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         }
         source.progressiveURL = url;
         source.progressiveHeight = height;
+        source.progressiveUserAgent = userAgent;
         if ([s rateNeedsMP4:s.playbackRate]) [s switchSourceForRate];
     }];
 }
@@ -994,7 +995,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         self.automaticReloads++;
         [self.playerView setBuffering:YES];
         [self.speedTask cancel];
-        self.speedTask = [TBPlayback progressiveForVideo:videoId completion:^(NSString *url, NSInteger height, NSError *mp4Error) {
+        self.speedTask = [TBPlayback progressiveForVideo:videoId completion:^(NSString *url, NSInteger height, NSString *userAgent, NSError *mp4Error) {
             TBWatchViewController *s = weakSelf;
             if (!s || ![s.video.videoId isEqualToString:videoId] || s.ended) return;
             s.speedTask = nil;
@@ -1002,6 +1003,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                 TBLog(@"Falling back to fetched MP4");
                 s.source.progressiveURL = url;
                 s.source.progressiveHeight = height;
+                s.source.progressiveUserAgent = userAgent;
                 s.source.variants = nil;
                 s.source.audioRenditions = nil;
                 [s playSource];
