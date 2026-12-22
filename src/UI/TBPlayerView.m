@@ -8,6 +8,7 @@
 
 static const NSTimeInterval TBControlsHideDelay = 4.0;
 static const CGFloat TBBarHeight = 44;
+static void *TBVolumeContext = &TBVolumeContext;
 
 // A view whose layer shows the video
 @interface TBVideoLayerView : UIView
@@ -34,6 +35,7 @@ static const CGFloat TBBarHeight = 44;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UISlider *slider;
 @property (nonatomic, strong) UILabel *timeLabel;
+@property (nonatomic, strong) UILabel *elapsedLabel;
 @property (nonatomic, strong) UIButton *chatButton;
 @property (nonatomic, strong) UIButton *fullscreenButton;
 @property (nonatomic, strong) UILabel *adLabel;
@@ -43,6 +45,7 @@ static const CGFloat TBBarHeight = 44;
 @property (nonatomic) BOOL controlsVisible;
 @property (nonatomic) BOOL scrubbing;
 @property (nonatomic) NSTimeInterval duration;
+@property (nonatomic) NSTimeInterval position;
 @property (nonatomic, strong) NSTimer *hideTimer;
 // chapters, gestures, the floating-player button and the brightness/volume HUD
 @property (nonatomic, strong) UIButton *minimizeButton;
@@ -69,6 +72,9 @@ static const CGFloat TBBarHeight = 44;
 @property (nonatomic, strong) NSTimer *hudTimer;
 @property (nonatomic) CGFloat lastSystemVolume;
 @property (nonatomic) BOOL volumeSampled;
+@property (nonatomic) BOOL observingVolume;
+@property (nonatomic, strong) NSTimer *volumeTimer;
+@property (nonatomic) NSUInteger hudGeneration;
 @end
 
 @implementation TBPlayerView
@@ -166,6 +172,12 @@ static const CGFloat TBBarHeight = 44;
         _timeLabel.font = [UIFont boldSystemFontOfSize:11];
         _timeLabel.textAlignment = UITextAlignmentRight;
         [_controls addSubview:_timeLabel];
+        _elapsedLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _elapsedLabel.backgroundColor = [UIColor clearColor];
+        _elapsedLabel.textColor = [UIColor whiteColor];
+        _elapsedLabel.font = _timeLabel.font;
+        _elapsedLabel.hidden = YES;
+        [_controls addSubview:_elapsedLabel];
         _chatButton = [self iconButtonWithImage:[t chatIconOn:YES] action:@selector(chatTapped)];
         _chatButton.accessibilityLabel = L(@"Chat");
         _fullscreenButton = [self iconButtonWithImage:[t fullscreenIconEnter:YES] action:@selector(fullscreenTapped)];
@@ -277,6 +289,7 @@ static const CGFloat TBBarHeight = 44;
 
 - (void)dealloc
 {
+    [self stopVolumeObservation];
     [_hideTimer invalidate];
     [_hudTimer invalidate];
 }
@@ -370,7 +383,8 @@ static const CGFloat TBBarHeight = 44;
 - (void)setTopInset:(CGFloat)topInset { _topInset = topInset; [self setNeedsLayout]; }
 - (void)setSafeInsets:(UIEdgeInsets)safeInsets { _safeInsets = safeInsets; [self setNeedsLayout]; }
 // where the bottom bar's row starts (above the home indicator on iOS 11+)
-- (CGFloat)bottomBarTop { return self.bounds.size.height - self.safeInsets.bottom - TBBarHeight; }
+- (BOOL)usesCenteredControls { return self.advancedGesturesEnabled && [TBSettings centeredControls]; }
+- (CGFloat)bottomBarTop { return self.bounds.size.height - self.safeInsets.bottom - ([self usesCenteredControls] && !self.isLive ? 66 : TBBarHeight); }
 
 - (void)setQualityTitle:(NSString *)qualityTitle
 {
@@ -395,6 +409,7 @@ static const CGFloat TBBarHeight = 44;
     self.liveButton.hidden = !self.isLive;
     self.slider.hidden = self.isLive;
     self.timeLabel.hidden = self.isLive;
+    self.elapsedLabel.hidden = self.isLive || ![self usesCenteredControls];
     self.backButton.hidden = self.isLive;
     self.forwardButton.hidden = self.isLive;
     self.chatButton.hidden = self.chatButtonHidden;
@@ -428,9 +443,20 @@ static const CGFloat TBBarHeight = 44;
     self.duration = duration;
     if (!self.scrubbing) {
         self.slider.value = (float)MAX(0, MIN(1, fraction));
-        self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", [TBUtils formatDuration:position], [TBUtils formatDuration:duration]];
+        self.position = position;
+        [self updateTimeLabels];
         [self updateChapterLabelForFraction:fraction];
     }
+}
+
+- (void)updateTimeLabels
+{
+    NSString *elapsed = [TBUtils formatDuration:self.position];
+    NSString *total = [TBUtils formatDuration:self.duration];
+    BOOL centered = [self usesCenteredControls];
+    self.elapsedLabel.hidden = self.isLive || !centered;
+    self.elapsedLabel.text = elapsed;
+    self.timeLabel.text = centered ? total : [NSString stringWithFormat:@"%@ / %@", elapsed, total];
 }
 
 #pragma mark - Controls visibility
@@ -505,7 +531,8 @@ static const CGFloat TBBarHeight = 44;
 - (void)sliderChanged
 {
     if (self.duration > 0) {
-        self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", [TBUtils formatDuration:self.slider.value * self.duration], [TBUtils formatDuration:self.duration]];
+        self.position = self.slider.value * self.duration;
+        [self updateTimeLabels];
     }
     [self updateChapterLabelForFraction:self.slider.value];
 }
@@ -540,6 +567,7 @@ static const CGFloat TBBarHeight = 44;
 {
     BOOL responds = [self.delegate respondsToSelector:@selector(playerViewDidTapMinimize:)];
     self.minimizeButton.hidden = !(responds && !self.minimizeButtonHidden);
+    self.closeButton.hidden = !self.minimizeButton.hidden;
     [self reloadGestureSettings];
     [self setNeedsLayout];
 }
@@ -772,17 +800,58 @@ static const CGFloat TBBarHeight = 44;
 
 - (void)checkSystemVolume
 {
+    [self volumeChangedTo:[self systemVolume]];
+}
+
+- (void)volumeChangedTo:(CGFloat)volume
+{
     if (!self.advancedGesturesEnabled || !self.window || [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
         self.volumeSampled = NO;
         return;
     }
-    CGFloat volume = [self systemVolume];
     if (self.volumeSampled && fabs(volume - self.lastSystemVolume) > 0.001 && !(self.panActive && self.panIsVolume)) {
         [self showHUD:[NSString stringWithFormat:@"\U0001F50A %d%%", (int)round(volume * 100)]];
         [self hideHUDAfterDelay];
     }
     self.lastSystemVolume = volume;
     self.volumeSampled = YES;
+}
+
+- (void)startVolumeObservation
+{
+    if (self.volumeTimer) return;
+    self.volumeSampled = NO;
+    [self checkSystemVolume];
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    if ([session respondsToSelector:@selector(outputVolume)]) {
+        [session addObserver:self forKeyPath:@"outputVolume" options:NSKeyValueObservingOptionNew context:TBVolumeContext];
+        self.observingVolume = YES;
+    }
+    // Older systems do not always deliver volume notifications, especially on their first button press.
+    self.volumeTimer = [NSTimer timerWithTimeInterval:0.12 target:self selector:@selector(checkSystemVolume) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.volumeTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopVolumeObservation
+{
+    [self.volumeTimer invalidate];
+    self.volumeTimer = nil;
+    if (self.observingVolume) {
+        self.observingVolume = NO;
+        [[AVAudioSession sharedInstance] removeObserver:self forKeyPath:@"outputVolume" context:TBVolumeContext];
+    }
+    self.volumeSampled = NO;
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    if (context != TBVolumeContext) { [super observeValueForKeyPath:keyPath ofObject:object change:change context:context]; return; }
+    NSNumber *value = change[NSKeyValueChangeNewKey];
+    TBMain(^{
+        if (!self.observingVolume) return;
+        if ([value isKindOfClass:[NSNumber class]]) [self volumeChangedTo:value.floatValue];
+        else [self checkSystemVolume];
+    });
 }
 
 - (BOOL)setSystemVolume:(CGFloat)volume
@@ -800,8 +869,10 @@ static const CGFloat TBBarHeight = 44;
 
 - (void)showHUD:(NSString *)text
 {
+    self.hudGeneration++;
     [self.hudTimer invalidate];
     self.hudTimer = nil;
+    [self.hudLabel.layer removeAllAnimations];
     self.hudLabel.text = text;
     [self.hudLabel sizeToFit];
     CGFloat w = self.hudLabel.bounds.size.width + 28, h = 34;
@@ -818,7 +889,10 @@ static const CGFloat TBBarHeight = 44;
 
 - (void)fadeHUD
 {
-    [UIView animateWithDuration:0.25 animations:^{ self.hudLabel.alpha = 0; } completion:^(BOOL finished) { self.hudLabel.hidden = YES; }];
+    NSUInteger generation = self.hudGeneration;
+    [UIView animateWithDuration:0.25 animations:^{ self.hudLabel.alpha = 0; } completion:^(BOOL finished) {
+        if (generation == self.hudGeneration) self.hudLabel.hidden = YES;
+    }];
 }
 
 #pragma mark - Layout
@@ -834,15 +908,13 @@ static const CGFloat TBBarHeight = 44;
     CGFloat left = self.safeInsets.left, right = self.safeInsets.right, bottom = self.safeInsets.bottom;
     BOOL narrow = b.size.width < 400;
     self.topGradient.frame = CGRectMake(0, 0, b.size.width, top + TBBarHeight + 20);
-    self.bottomGradient.frame = CGRectMake(0, b.size.height - bottom - TBBarHeight - 20, b.size.width, bottom + TBBarHeight + 20);
+    CGFloat bottomHeight = b.size.height - [self bottomBarTop] + 20;
+    self.bottomGradient.frame = CGRectMake(0, b.size.height - bottomHeight, b.size.width, bottomHeight);
 
     // top bar
     self.closeButton.frame = CGRectMake(left + 4, top + 2, 40, 40);
     CGFloat textX = left + 48;
-    if (!self.minimizeButton.hidden) {
-        self.minimizeButton.frame = CGRectMake(left + 48, top + 2, 40, 40);
-        textX = left + 92;
-    }
+    self.minimizeButton.frame = self.closeButton.frame;
     // the pills at the right end of the top bar: the quality, then the speed left of it; the title stops before them
     CGFloat pillX = b.size.width - right - 8, textEnd = pillX;
     for (UIButton *pill in @[ self.qualityButton, self.speedButton ]) {
@@ -859,16 +931,18 @@ static const CGFloat TBBarHeight = 44;
     // bottom bar
     CGFloat y = [self bottomBarTop];
     CGFloat x = left + 4;
-    BOOL centered = self.advancedGesturesEnabled && [TBSettings centeredControls];
+    BOOL centered = [self usesCenteredControls];
+    [self updateTimeLabels];
     BOOL centerObscured = centered && (self.spinner.isAnimating || !self.messageLabel.hidden || !self.retryButton.hidden);
     self.playButton.hidden = centerObscured;
     self.backButton.hidden = self.forwardButton.hidden = self.isLive || centerObscured;
     if (centered) {
         CGFloat centerX = (left + b.size.width - right) / 2;
-        CGFloat centerY = (top + TBBarHeight + y) / 2;
+        CGFloat centerY = (top + TBBarHeight + y - (self.chapterLabel.hidden ? 0 : 15)) / 2;
         self.playButton.frame = CGRectMake(centerX - 26, centerY - 26, 52, 52);
-        self.backButton.frame = CGRectMake(centerX - 80, centerY - 22, 44, 44);
-        self.forwardButton.frame = CGRectMake(centerX + 36, centerY - 22, 44, 44);
+        CGFloat spacing = MIN(76, (b.size.width - left - right) / 3);
+        self.backButton.frame = CGRectMake(centerX - spacing - 22, centerY - 22, 44, 44);
+        self.forwardButton.frame = CGRectMake(centerX + spacing - 22, centerY - 22, 44, 44);
     } else {
         self.playButton.frame = CGRectMake(x, y + 2, 40, 40);
         x += 44;
@@ -879,7 +953,22 @@ static const CGFloat TBBarHeight = 44;
             x += 44;
         }
     }
+    for (UIButton *button in @[self.playButton, self.backButton, self.forwardButton]) {
+        button.alpha = centered ? 0.75 : 1;
+        button.imageView.layer.shadowColor = [UIColor blackColor].CGColor;
+        button.imageView.layer.shadowOpacity = centered ? 0.85 : 0;
+        button.imageView.layer.shadowOffset = CGSizeMake(0, 1);
+        button.imageView.layer.shadowRadius = 3;
+        button.clipsToBounds = NO;
+        button.imageView.clipsToBounds = NO;
+    }
     CGFloat rightX = b.size.width - right - 4;
+    if (centered && !self.isLive) {
+        CGFloat labelWidth = narrow ? 70 : 96;
+        self.elapsedLabel.frame = CGRectMake(left + 8, y + 10, labelWidth, 20);
+        self.timeLabel.frame = CGRectMake(rightX - labelWidth, y + 10, labelWidth - 4, 20);
+        rightX -= labelWidth + 4;
+    }
     self.fullscreenButton.frame = CGRectMake(rightX - 40, y + 2, 40, 40);
     rightX -= 44;
     if (!self.chatButton.hidden) {
@@ -890,6 +979,9 @@ static const CGFloat TBBarHeight = 44;
         self.liveButton.frame = CGRectMake(x, y + 12, 44, 20);
         x += 50;
         self.statusLabel.frame = CGRectMake(x, y + 13, MAX(0, rightX - x - 4), 18);
+    } else if (centered) {
+        self.slider.frame = CGRectMake(left + 8, y + 37, MAX(0, b.size.width - left - right - 16), 29);
+        self.statusLabel.frame = CGRectZero;
     } else {
         CGFloat timeW = narrow ? 80 : 110;
         self.timeLabel.frame = CGRectMake(rightX - timeW, y + 13, timeW, 18);
@@ -907,7 +999,7 @@ static const CGFloat TBBarHeight = 44;
             tick.frame = CGRectMake(floor(trackX + trackW * [self.chapterMarkFractions[i] doubleValue]) - 1, cy - 4, 2, 8);
             tick.hidden = NO;
         }
-        self.chapterLabel.frame = CGRectMake(sf.origin.x, sf.origin.y - 16, sf.size.width, 14);
+        self.chapterLabel.frame = CGRectMake(sf.origin.x, centered ? y - 15 : sf.origin.y - 16, sf.size.width, 14);
     } else {
         for (UIView *tick in self.chapterMarkViews) tick.hidden = YES;
     }

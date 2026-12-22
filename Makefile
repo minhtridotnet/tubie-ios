@@ -37,11 +37,21 @@ Tubie_FILES := $(wildcard vendor/PSTCollectionView/*.m)  $(wildcard src/*.m) $(w
                   vendor/mbedtls_glue.c \
                   $(wildcard vendor/mbedtls/library/*.c)
 
+# libwebp's decoder/demuxer and ARM DSP sources only (no encoders or command-line tools).
+WEBP_SRC := vendor/libwebp/src
+WEBP_DSP := alpha_processing cpu dec dec_clip_tables filters lossless rescaler upsampling yuv \
+            alpha_processing_neon dec_neon filters_neon lossless_neon rescaler_neon upsampling_neon yuv_neon
+WEBP_UTILS := bit_reader_utils color_cache_utils filters_utils huffman_utils palette quant_levels_dec_utils \
+              rescaler_utils random_utils thread_utils utils
+Tubie_FILES += src/Net/TBWebPPreview.c $(wildcard $(WEBP_SRC)/dec/*.c) $(wildcard $(WEBP_SRC)/demux/*.c) \
+               $(addprefix $(WEBP_SRC)/dsp/,$(addsuffix .c,$(WEBP_DSP))) \
+               $(addprefix $(WEBP_SRC)/utils/,$(addsuffix .c,$(WEBP_UTILS)))
+
 Tubie_FRAMEWORKS := UIKit Foundation CoreGraphics QuartzCore CoreText Security ImageIO AVFoundation CoreMedia CoreVideo MediaPlayer AudioToolbox
 
 # Flags for every C-family file (also the vendored mbedTLS sources)
 Tubie_CFLAGS := -Ivendor/PSTCollectionView  -Isrc -Isrc/Net -Isrc/YouTube -Isrc/UI -Isrc/Util \
-                   -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library \
+                   -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library -Ivendor/libwebp -Ivendor/libwebp/src \
                    -Os -fvisibility=hidden \
                    -Wall -Wno-unused-variable -Wno-unused-function -Wno-unused-but-set-variable \
                    -Wno-deprecated-declarations -Wno-unknown-warning-option \

@@ -1040,6 +1040,19 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
             c.channelId = TBBrowseIdIn(owner[@"title"]) ?: TBBrowseIdIn(owner[@"navigationEndpoint"]);
             c.avatarURL = TBThumbnailURL(owner[@"thumbnail"]);
             c.subscribersText = TBText(owner[@"subscriberCountText"]);
+            // Collaborative videos can have several separately linked names in the owner title.
+            // Pair the first channel's name with its endpoint; an ambiguous avatar is fetched by channel ID.
+            for (id value in TBArr(TBDict(owner[@"title"])[@"runs"])) {
+                NSDictionary *run = TBDict(value);
+                NSString *channelId = TBBrowseIdIn(run);
+                NSString *name = TBStr(run[@"text"]);
+                if ([channelId hasPrefix:@"UC"] && name.length) {
+                    c.channelId = channelId;
+                    c.title = name;
+                    break;
+                }
+            }
+            if (!c.channelId.length) c.channelId = TBBrowseIdIn(owner);
             info.channel = c;
         }
         id descriptionNode = TBText(secondary[@"attributedDescription"]) ? secondary[@"attributedDescription"] : secondary[@"description"];
@@ -1123,12 +1136,18 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
             c.text = TBText(props[@"content"]);
             c.textLinks = TBTextLinks(props[@"content"]);
             NSString *surfaceKey = TBStr(vm[@"commentSurfaceKey"]) ?: TBStr(props[@"commentSurfaceKey"]);
-            NSDictionary *media = TBCommentAttachmentMetadata(surfaces[surfaceKey ?: @""]) ?:
-                TBCommentAttachmentMetadata(vm) ?: TBCommentAttachmentMetadata(props) ?: TBCommentAttachmentMetadata(payload);
+            NSDictionary *media = nil;
+            NSMutableArray *previewURLs = [NSMutableArray array];
+            for (id node in @[surfaces[surfaceKey ?: @""] ?: @{}, vm ?: @{}, props ?: @{}, payload ?: @{}]) {
+                NSDictionary *candidate = TBCommentAttachmentMetadata(node);
+                if (!candidate) continue;
+                if (!media || (![media[@"name"] length] && [candidate[@"name"] length])) media = candidate;
+                for (NSString *url in candidate[@"urls"]) if (previewURLs.count < 3 && ![previewURLs containsObject:url]) [previewURLs addObject:url];
+            }
             if (media) {
                 c.hasMediaAttachment = YES;
-                c.mediaURL = media[@"url"];
-                if (c.mediaURL.length && [c.mediaURL rangeOfString:@"?"].location == NSNotFound) c.mediaURL = TBImageURL(c.mediaURL);
+                c.mediaURL = previewURLs.firstObject;
+                c.mediaPreviewURLs = previewURLs;
                 c.mediaName = media[@"name"];
             }
             c.publishedText = TBStr(props[@"publishedTime"]);

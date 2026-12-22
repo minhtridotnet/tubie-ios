@@ -5,6 +5,7 @@
 #import "TBSearchViewController.h"
 #import "TBLibraryViewController.h"
 #import "TBTheme.h"
+#import "TBModern.h"
 #import "TBCommon.h"
 
 @interface TBRootViewController () <UITabBarControllerDelegate>
@@ -68,6 +69,16 @@
     for (UINavigationController *nav in self.viewControllers) [t applyToNavigationBar:nav.navigationBar];
     [t applyToTabBar:self.tabBar];
     [[UIApplication sharedApplication] setStatusBarStyle:[t statusBarStyle] animated:NO];
+    TBModernStatusBarChanged(self);
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle { return [[TBTheme shared] statusBarStyle]; }
+- (UIViewController *)childViewControllerForStatusBarStyle { return nil; }
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    TBModernStatusBarChanged(self);
 }
 
 - (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController

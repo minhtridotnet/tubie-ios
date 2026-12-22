@@ -64,7 +64,7 @@
     TBTheme *t = [TBTheme shared];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     [t styleCell:cell];
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
     TBLibrary *library = [TBLibrary shared];
     if (indexPath.section == 1) {
         cell.textLabel.text = indexPath.row==0 ? L(@"Studio") : L(@"Settings");

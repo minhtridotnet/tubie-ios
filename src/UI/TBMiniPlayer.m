@@ -42,9 +42,16 @@
 }
 @end
 
+// The overlay may participate in status-bar decisions on iOS 7–10 even though it is never made key.
+@interface TBMiniRootController : UIViewController
+@end
+@implementation TBMiniRootController
+- (UIStatusBarStyle)preferredStatusBarStyle { return [[TBTheme shared] statusBarStyle]; }
+@end
+
 #pragma mark - Mini player
 
-@interface TBMiniPlayer ()
+@interface TBMiniPlayer () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) TBMiniWindow *window;
 @property (nonatomic, strong) UIView *container;   // rotated by hand so the bar follows the device
 @property (nonatomic, strong) UIView *bar;
@@ -57,6 +64,8 @@
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic) NSInteger ticks;
 @property (nonatomic) BOOL expanding;
+@property (nonatomic) BOOL expansionDragging;
+@property (nonatomic) CGRect expansionStartFrame;
 @end
 
 @implementation TBMiniPlayer
@@ -83,7 +92,7 @@
     if (TBModernIOS()) {
         // iOS 7 and newer rotate a window through its root view controller (and size the screen's bounds with the
         // orientation): the container is that controller's view, nothing is rotated by hand
-        UIViewController *root = [[UIViewController alloc] init];
+        UIViewController *root = [[TBMiniRootController alloc] init];
         root.view = self.container;
         self.window.rootViewController = root;
     } else {
@@ -131,6 +140,10 @@
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(expandTapped)];
         [v addGestureRecognizer:tap];
     }
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(expandDragged:)];
+    pan.maximumNumberOfTouches = 1;
+    pan.delegate = self;
+    [self.bar addGestureRecognizer:pan];
 }
 
 // The window stays in fixed (portrait) coordinates; the container is rotated to match the interface
@@ -153,6 +166,16 @@
     self.container.transform = CGAffineTransformMakeRotation(angle);
     self.container.center = CGPointMake(screen.width / 2, screen.height / 2);
     [self layoutBar];
+}
+
+- (CGRect)videoRectInView:(UIView *)view
+{
+    [self buildIfNeeded];
+    [self layoutForOrientation];
+    CGRect rect = [self.videoHost convertRect:self.videoHost.bounds toView:self.window];
+    if (!view.window) return rect;
+    rect = [self.window convertRect:rect toWindow:view.window];
+    return [view convertRect:rect fromView:view.window];
 }
 
 - (void)layoutBar
@@ -186,9 +209,12 @@
     if (_active) [self dismiss];
     self.session = session;
     self.expanding = NO;
+    self.expansionDragging = NO;
     [self buildIfNeeded];
     self.titleLabel.text = session.video.title ?: @"";
     self.window.hidden = NO;
+    self.bar.alpha = 1;
+    TBModernStatusBarChanged(self.window.rootViewController);
     if (self.window.isKeyWindow) [[UIApplication sharedApplication].delegate.window makeKeyWindow];
     [self layoutForOrientation];
     if (!session.videoSurface) {
@@ -214,6 +240,10 @@
     self.window.hidden = YES;
     self.session = nil;
     self.expanding = NO;
+    self.expansionDragging = NO;
+    self.bar.alpha = 1;
+    self.bar.clipsToBounds = YES;
+    self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1;
     _active = NO;
 }
 
@@ -236,6 +266,10 @@
     self.window.hidden = YES;
     self.session = nil;
     self.expanding = NO;
+    self.expansionDragging = NO;
+    self.bar.alpha = 1;
+    self.bar.clipsToBounds = YES;
+    self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1;
     _active = NO;
 }
 
@@ -244,7 +278,7 @@
 - (void)playPauseTapped
 {
     AVPlayer *p = self.session.player;
-    if (!p || self.expanding) return;
+    if (!p || self.expanding || self.expansionDragging) return;
     if (self.session.wantsToPlay) { self.session.wantsToPlay = NO; [p pause]; }
     else {
         if (self.session.ended) {
@@ -257,23 +291,111 @@
     [self updatePlayPauseIcon];
 }
 
-- (void)closeTapped { if (!self.expanding) [self dismiss]; }
+- (void)closeTapped { if (!self.expanding && !self.expansionDragging) [self dismiss]; }
 
 - (void)expandTapped
 {
-    if (!self.session || self.expanding || !self.onExpand) return;
+    if (!self.session || self.expanding || self.expansionDragging || !self.onExpand) return;
     TBPlaybackSession *s = self.session;
     double position = CMTimeGetSeconds(s.player.currentTime);
     if (isfinite(position) && s.pendingSeek < 0 && s.player.currentItem.status != AVPlayerItemStatusFailed) s.position = position;
     [self savePosition];
+    [self prepareExpansion];
     self.expanding = YES;
-    if (!self.onExpand(s)) { self.expanding = NO; return; }
+    if (!self.onExpand(s)) { [self cancelExpansion]; return; }
     // If UIKit declined the presentation during another transition, let the user tap again.
     __weak TBMiniPlayer *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         TBMiniPlayer *mini = weakSelf;
-        if (mini.session == s) mini.expanding = NO;
+        if (mini.session == s && mini.expanding) [mini cancelExpansion];
     });
+}
+
+- (void)prepareExpansion
+{
+    UIView *surface = self.session.videoSurface;
+    if (!surface || surface.superview == self.container) return;
+    self.expansionStartFrame = [self.videoHost convertRect:self.videoHost.bounds toView:self.container];
+    CGRect currentFrame = [surface convertRect:surface.bounds toView:self.container];
+    [self.container addSubview:surface];
+    surface.frame = currentFrame;
+}
+
+- (void)cancelExpansion
+{
+    TBPlaybackSession *session = self.session;
+    if (!session) return;
+    self.expansionDragging = NO;
+    self.expanding = YES;
+    [UIView animateWithDuration:0.2 animations:^{
+        session.videoSurface.frame = session.videoSurface.superview == self.container ? self.expansionStartFrame : self.videoHost.bounds;
+        self.bar.alpha = 1;
+        self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1;
+    } completion:^(BOOL finished) {
+        if (self.session != session) return;
+        [self.videoHost addSubview:session.videoSurface];
+        session.videoSurface.frame = self.videoHost.bounds;
+        self.bar.clipsToBounds = YES;
+        self.expanding = NO;
+        [self layoutForOrientation];
+    }];
+}
+
+- (void)animateExpansionOfSession:(TBPlaybackSession *)session toView:(UIView *)view animations:(dispatch_block_t)animations completion:(dispatch_block_t)completion
+{
+    if (self.session != session || !view.window) { if (animations) animations(); if (completion) completion(); return; }
+    [self prepareExpansion];
+    CGRect target = [view convertRect:view.bounds toView:view.window];
+    target = [view.window convertRect:target toWindow:self.window];
+    target = [self.container convertRect:target fromView:self.window];
+    [UIView animateWithDuration:0.26 animations:^{
+        session.videoSurface.frame = target;
+        self.bar.alpha = 0;
+        if (animations) animations();
+    } completion:^(BOOL finished) { if (completion) completion(); }];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch
+{
+    if (self.expanding || !self.session) return NO;
+    for (UIView *v = touch.view; v && v != self.bar; v = v.superview) if ([v isKindOfClass:[UIControl class]]) return NO;
+    return YES;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture
+{
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:self.container];
+    return velocity.y < 0 && -velocity.y > fabs(velocity.x);
+}
+
+- (void)expandDragged:(UIPanGestureRecognizer *)gesture
+{
+    if (!self.session || self.expanding) return;
+    CGFloat distance = MAX(0, -[gesture translationInView:self.container].y);
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        self.expansionDragging = YES;
+        self.expansionStartFrame = [self.videoHost convertRect:self.videoHost.bounds toView:self.container];
+        self.bar.clipsToBounds = NO;
+    } else if (gesture.state == UIGestureRecognizerStateChanged && self.expansionDragging) {
+        CGRect from = self.expansionStartFrame, bounds = self.container.bounds;
+        CGFloat progress = MIN(1, distance / MAX(100, bounds.size.height * 0.45));
+        CGFloat top = TBModernTopInset(self.container, 20);
+        CGRect to = CGRectMake(0, top, bounds.size.width, MIN(floor(bounds.size.width * 9.0 / 16), floor(bounds.size.height * 0.56)));
+        CGRect frame = CGRectMake(from.origin.x + (to.origin.x - from.origin.x) * progress,
+            from.origin.y + (to.origin.y - from.origin.y) * progress,
+            from.size.width + (to.size.width - from.size.width) * progress,
+            from.size.height + (to.size.height - from.size.height) * progress);
+        // Keep the touched surface in the bar's hierarchy until the pan ends.
+        self.session.videoSurface.frame = [self.videoHost convertRect:frame fromView:self.container];
+        self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1 - progress;
+    } else if (gesture.state == UIGestureRecognizerStateEnded && self.expansionDragging) {
+        self.expansionDragging = NO;
+        CGFloat velocity = -[gesture velocityInView:self.container].y;
+        if (distance > MIN(100, self.container.bounds.size.height * 0.2) || (distance > 25 && velocity > 650)) [self expandTapped];
+        else [self cancelExpansion];
+    } else if (gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
+        if (self.expansionDragging) [self cancelExpansion];
+    }
 }
 
 - (void)updatePlayPauseIcon
@@ -346,7 +468,11 @@
 
 - (void)unobserve { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
-- (void)orientationChanged { [self layoutForOrientation]; }
+- (void)orientationChanged
+{
+    if (self.expansionDragging) [self cancelExpansion];
+    else if (!self.expanding) [self layoutForOrientation];
+}
 
 - (void)itemEnded:(NSNotification *)note
 {
@@ -366,7 +492,8 @@
     }
     self.session.ended = YES;
     self.session.wantsToPlay = NO;
-    [self dismiss];
+    if (self.expanding || self.expansionDragging) [self updatePlayPauseIcon];
+    else [self dismiss];
 }
 
 - (void)didBackground

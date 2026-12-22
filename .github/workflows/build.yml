@@ -13,6 +13,7 @@ permissions:
 env:
   THEOS: /home/runner/theos
   MBEDTLS_VERSION: "3.6.7"
+  WEBP_VERSION: "1.6.0"
   # Theos + toolchain + the iOS 9.3 and 16.5 SDKs (bump when any of them changes)
   THEOS_CACHE_KEY: theos-linux-clang11-sdk93-sdk165-v2
 
@@ -68,9 +69,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential fakeroot rsync curl perl zip unzip git libxml2 xz-utils python3-pil fonts-dejavu-core librsvg2-bin libplist-utils libtinfo5 || \
+            build-essential fakeroot rsync curl perl zip unzip git libxml2 xz-utils python3-pil fonts-dejavu-core librsvg2-bin libplist-utils libwebp-dev libtinfo5 || \
           sudo apt-get install -y --no-install-recommends \
-            build-essential fakeroot rsync curl perl zip unzip git libxml2 xz-utils python3-pil fonts-dejavu-core librsvg2-bin libplist-utils
+            build-essential fakeroot rsync curl perl zip unzip git libxml2 xz-utils python3-pil fonts-dejavu-core librsvg2-bin libplist-utils libwebp-dev
+
+      - name: Verify bounded animated WebP previews
+        if: matrix.scheme == ''
+        run: |
+          cc -std=c99 -g -no-pie -fsanitize=address,undefined -Isrc/Net tools/check_webp_preview.c src/Net/TBWebPPreview.c -lwebpmux -lwebpdemux -lwebp -o /tmp/check-webp-preview
+          /tmp/check-webp-preview
 
       - name: Restore Theos cache
         id: theos-cache
@@ -139,6 +146,14 @@ jobs:
           curl -sSf https://curl.se/ca/cacert.pem -o Resources/cacert.pem
           grep -c "BEGIN CERTIFICATE" Resources/cacert.pem
 
+      - name: Fetch libwebp decoder
+        run: |
+          set -e
+          curl -fsSL "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-${WEBP_VERSION}.tar.gz" -o /tmp/libwebp.tar.gz
+          echo 'e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564  /tmp/libwebp.tar.gz' | sha256sum -c -
+          mkdir -p vendor/libwebp
+          tar -xzf /tmp/libwebp.tar.gz -C vendor/libwebp --strip-components=1
+
       - name: Collect license texts (shipped inside the app)
         run: |
           set -e
@@ -147,6 +162,9 @@ jobs:
           cp THIRD-PARTY-NOTICES.md Resources/licenses/THIRD-PARTY-NOTICES.txt
           cp vendor/mbedtls/LICENSE Resources/licenses/mbedtls-LICENSE.txt
           cp vendor/PSTCollectionView/LICENSE Resources/licenses/PSTCollectionView-LICENSE.txt
+          cp vendor/libwebp/COPYING Resources/licenses/libwebp-LICENSE.txt
+          cp vendor/libwebp/PATENTS Resources/licenses/libwebp-PATENTS.txt
+          cp vendor/libwebp/AUTHORS Resources/licenses/libwebp-AUTHORS.txt
           ls -la Resources/licenses
 
       - name: Generate icons and launch images
@@ -208,7 +226,7 @@ jobs:
               -Wno-deprecated-declarations -Wno-nullability-completeness \
               -include src/Util/TBFoundationCompatibility.h \
               -Isrc -Isrc/Net -Isrc/YouTube -Isrc/UI -Isrc/Util -Ivendor/PSTCollectionView \
-              -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library "$file" || failed=1
+              -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library -Ivendor/libwebp -Ivendor/libwebp/src "$file" || failed=1
           done
           exit "$failed"
 

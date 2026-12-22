@@ -13,6 +13,10 @@ int main(void)
         NSDictionary *media = TBCommentAttachmentMetadata(surface);
         NSCAssert([media[@"name"] isEqual:@"Happy dog"], @"Keep the attachment's accessible name");
         NSCAssert([media[@"url"] isEqual:@"https://media.example/small.jpg?signature=example"], @"Prefer a small still source and preserve its signed query");
+        NSCAssert([media[@"urls"] count] == 3 && [media[@"urls"][1] isEqual:@"https://media.example/motion.gif"], @"Try an alternative animated source if the still fails");
+        NSString *signedWebP = @"https://i.ytimg.com/c_exp/comment/fixture_webp_animated_original_aspect_ratio.webp?sqp=test&rs=signature";
+        NSDictionary *webp = @{@"imageAttachmentViewModel": @{@"animatedImage": @{@"sources": @[@{@"url": signedWebP}]}}};
+        NSCAssert([TBCommentAttachmentMetadata(webp)[@"url"] isEqual:signedWebP], @"Preserve signed animated WebP URLs exactly");
 
         NSDictionary *animated = @{@"imageAttachmentViewModel": @{@"animatedImage": @{@"sources": @[@{@"url": @"//media.example/motion.gif"}]}}};
         NSCAssert([TBCommentAttachmentMetadata(animated)[@"url"] isEqual:@"https://media.example/motion.gif"], @"An animated-only attachment can be decoded as a still preview");

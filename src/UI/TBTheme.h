@@ -89,6 +89,7 @@
 - (void)applyToTabBar:(UITabBar *)bar;
 - (void)applyToTableView:(UITableView *)tableView;
 - (void)styleCell:(UITableViewCell *)cell;
+- (void)setDisclosureIndicatorForCell:(UITableViewCell *)cell enabled:(BOOL)enabled;
 - (void)applyToSearchBar:(UISearchBar *)bar;
 - (UIActivityIndicatorViewStyle)spinnerStyle;
 

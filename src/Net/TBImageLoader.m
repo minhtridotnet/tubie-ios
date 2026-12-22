@@ -1,8 +1,10 @@
 #import "TBImageLoader.h"
+#import "TBWebPPreview.h"
 #import "TBHTTP.h"
 #import "TBUtils.h"
 #import "TBCommon.h"
 #import <ImageIO/ImageIO.h>
+#include <string.h>
 
 NSString * const TBImageDidLoadNotification = @"TBImageDidLoadNotification";
 
@@ -134,6 +136,24 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 static UIImage *TBDecodeStillPreview(NSData *data, NSUInteger *costOut)
 {
     if (!data.length || data.length > TBMaxPreviewFileBytes) return nil;
+    const uint8_t *bytes = data.bytes;
+    if (data.length >= 12 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WEBP", 4)) {
+        int width = 0, height = 0;
+        uint8_t *pixels = TBWebPPreview(bytes, data.length, &width, &height);
+        if (!pixels) return nil;
+        size_t cost = (size_t)width * height * 4;
+        NSData *rgba = [NSData dataWithBytesNoCopy:pixels length:cost freeWhenDone:YES];
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGImageRef picture = provider && space ? CGImageCreate(width, height, 8, 32, width * 4, space,
+            kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast, provider, NULL, NO, kCGRenderingIntentDefault) : NULL;
+        UIImage *image = picture ? [UIImage imageWithCGImage:picture] : nil;
+        if (picture) CGImageRelease(picture);
+        if (provider) CGDataProviderRelease(provider);
+        if (space) CGColorSpaceRelease(space);
+        if (image && costOut) *costOut = cost;
+        return image;
+    }
     NSDictionary *sourceOptions = @{(__bridge id)kCGImageSourceShouldCache: @NO};
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, (__bridge CFDictionaryRef)sourceOptions);
     if (!source) return nil;
@@ -378,14 +398,28 @@ static UIImage *TBDecodeStillPreview(NSData *data, NSUInteger *costOut)
 
 - (void)downloadJob:(TBImageJob *)job path:(NSString *)path
 {
+    [self downloadJob:job path:path allowRange:YES];
+}
+
+- (void)downloadJob:(TBImageJob *)job path:(NSString *)path allowRange:(BOOL)allowRange
+{
     if (job.stillPreview && !job.tokens.count) { [self finishJob:job image:nil cost:0]; return; }
     CGFloat maxPixels = job.maxPixels;
     BOOL animate = self.animationAllowed;
     NSUInteger budget = [self animationBudget];
-    NSDictionary *headers = @{ @"Accept": @"image/png,image/gif,image/jpeg,image/*;q=0.8,*/*;q=0.5" };
+    BOOL webpPreview = job.stillPreview && [[[[NSURL URLWithString:job.url] pathExtension] lowercaseString] isEqualToString:@"webp"];
+    NSMutableDictionary *headers = [@{ @"Accept": @"image/png,image/gif,image/jpeg,image/*;q=0.8,*/*;q=0.5" } mutableCopy];
+    if (webpPreview) {
+        headers[@"Accept"] = @"image/webp,image/*;q=0.8";
+        if (allowRange) headers[@"Range"] = [NSString stringWithFormat:@"bytes=0-%lu", (unsigned long)(TBMaxPreviewFileBytes - 1)];
+    }
     TBHTTPCompletion completion = ^(NSInteger status, NSData *body, NSDictionary *responseHeaders, NSError *error) {
+        if (webpPreview && allowRange && job.tokens.count && (status == 400 || status == 403 || status == 416)) {
+            [self downloadJob:job path:path allowRange:NO];
+            return;
+        }
         NSUInteger limit = job.stillPreview ? TBMaxPreviewFileBytes : TBMaxImageFileBytes;
-        if (error || status != 200 || body.length == 0 || body.length > limit || (job.stillPreview && !job.tokens.count)) {
+        if (error || (status != 200 && !(webpPreview && status == 206)) || body.length == 0 || body.length > limit || (job.stillPreview && !job.tokens.count)) {
             [self finishJob:job image:nil cost:0];
             return;
         }

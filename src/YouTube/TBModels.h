@@ -81,6 +81,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, strong) NSArray *textLinks;           // TBTextLink: the links YouTube marked in the text
 @property (nonatomic) BOOL hasMediaAttachment;
 @property (nonatomic, copy) NSString *mediaURL;
+@property (nonatomic, copy) NSArray *mediaPreviewURLs;
 @property (nonatomic, copy) NSString *mediaName;
 @property (nonatomic, copy) NSString *likesText;            // "1.2K"
 @property (nonatomic, copy) NSString *publishedText;        // "3 days ago"

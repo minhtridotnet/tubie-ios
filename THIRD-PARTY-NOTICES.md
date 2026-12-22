@@ -43,6 +43,14 @@ The application links to the iOS system frameworks listed in the Makefile and
 the system-provided zlib (`-lz`). These are provided by iOS. The zlib project
 uses the [zlib license](https://zlib.net/zlib_license.html).
 
+## libwebp
+
+- Purpose: decode bounded first-frame WebP comment previews on older iOS releases.
+- Version: 1.6.0, decoder and demuxer portions.
+- Source: [libwebp](https://github.com/webmproject/libwebp/tree/v1.6.0).
+- License: [BSD 3-Clause](https://github.com/webmproject/libwebp/blob/v1.6.0/COPYING), copyright Google Inc. and contributors, with the upstream patent grant in `PATENTS`.
+  The build distributes `COPYING`, `PATENTS` and `AUTHORS` in the app's license directory.
+
 ## Separately installed host tools
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/README.md#licensing)

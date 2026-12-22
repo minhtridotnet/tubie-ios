@@ -10,7 +10,8 @@ used in a GitHub repository with Actions enabled.
    its license. Rename `include/mbedtls/mbedtls_config.h` to
    `mbedtls_config_default.h`, then copy `vendor/mbedtls_config_ios6.h` to
    `include/mbedtls/mbedtls_config.h`.
-2. Fetch https://curl.se/ca/cacert.pem into `Resources/cacert.pem`; preserve
+2. Extract [libwebp 1.6.0](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz) into `vendor/libwebp`, retaining `COPYING`, `PATENTS` and `AUTHORS`.
+   Fetch https://curl.se/ca/cacert.pem into `Resources/cacert.pem`; preserve
    its Mozilla/MPL-2.0 notice.
 3. Optionally prepare service configuration as below, then run
    `python3 tools/gen_assets.py Resources`.
@@ -24,6 +25,9 @@ used in a GitHub repository with Actions enabled.
    cp THIRD-PARTY-NOTICES.md Resources/licenses/THIRD-PARTY-NOTICES.txt
    cp vendor/mbedtls/LICENSE Resources/licenses/mbedtls-LICENSE.txt
    cp vendor/PSTCollectionView/LICENSE Resources/licenses/PSTCollectionView-LICENSE.txt
+   cp vendor/libwebp/COPYING Resources/licenses/libwebp-LICENSE.txt
+   cp vendor/libwebp/PATENTS Resources/licenses/libwebp-PATENTS.txt
+   cp vendor/libwebp/AUTHORS Resources/licenses/libwebp-AUTHORS.txt
    ```
 5. Set `THEOS`, then run `make clean package FINALPACKAGE=1`.
    Use `THEOS_PACKAGE_SCHEME=rootless` only for the separate modern target.

@@ -2,6 +2,7 @@
 obj/
 packages/
 vendor/mbedtls/
+vendor/libwebp/
 Resources/licenses/
 Resources/Icon*.png
 Resources/Default*.png

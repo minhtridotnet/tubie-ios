@@ -37,21 +37,27 @@ static double TBMediaDimension(id object)
     return isfinite(value) && value > 0 ? value : 0;
 }
 
-static NSString *TBMediaSmallestURL(NSDictionary *image)
+static NSArray *TBMediaPreviewURLs(NSDictionary *image)
 {
     id sources = image[@"sources"] ?: image[@"thumbnails"];
     NSArray *list = [sources isKindOfClass:[NSArray class]] ? sources : @[];
-    NSString *best = nil;
-    double bestSize = INFINITY;
+    NSMutableArray *candidates = [NSMutableArray array];
     for (id object in list) {
         NSDictionary *source = TBMediaDictionary(object);
         NSString *url = TBMediaURL(source[@"url"]);
         if (!url.length) continue;
         double size = MAX(TBMediaDimension(source[@"width"]), TBMediaDimension(source[@"height"]));
         if (!size) size = INFINITY;
-        if (!best || size < bestSize) { best = url; bestSize = size; }
+        if (size <= 1024 || !isfinite(size)) [candidates addObject:@{@"url":url, @"size":@(size)}];
     }
-    return best ?: TBMediaURL(image[@"url"]);
+    [candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"size"] compare:b[@"size"]];
+    }];
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSDictionary *candidate in candidates) if (![urls containsObject:candidate[@"url"]]) [urls addObject:candidate[@"url"]];
+    NSString *direct = TBMediaURL(image[@"url"]);
+    if (direct && ![urls containsObject:direct]) [urls addObject:direct];
+    return urls;
 }
 
 NSDictionary *TBCommentAttachmentMetadata(id object)
@@ -68,7 +74,14 @@ NSDictionary *TBCommentAttachmentMetadata(id object)
         TBMediaDictionary(attachment[@"commentImageAttachmentView"]) ?: attachment;
     NSDictionary *still = TBMediaDictionary(attachment[@"image"]);
     NSDictionary *animated = TBMediaDictionary(attachment[@"animatedImage"]);
-    NSString *url = TBMediaSmallestURL(still) ?: TBMediaSmallestURL(animated) ?: TBMediaURL(attachment[@"imageUrl"]);
+    NSArray *stills = TBMediaPreviewURLs(still), *motion = TBMediaPreviewURLs(animated);
+    NSMutableArray *urls = [NSMutableArray array];
+    if (stills.count) [urls addObject:stills[0]];
+    if (motion.count && ![urls containsObject:motion[0]]) [urls addObject:motion[0]];
+    for (NSString *url in [stills arrayByAddingObjectsFromArray:motion]) if (![urls containsObject:url]) [urls addObject:url];
+    NSString *direct = TBMediaURL(attachment[@"imageUrl"]);
+    if (direct && ![urls containsObject:direct]) [urls addObject:direct];
+    if (urls.count > 3) [urls removeObjectsInRange:NSMakeRange(3, urls.count - 3)];
     NSString *name = nil;
     for (NSDictionary *node in @[attachment, still ?: @{}, animated ?: @{}]) {
         for (NSString *key in @[@"accessibilityText", @"accessibilityLabel", @"altText", @"gifName", @"title", @"name", @"description"]) {
@@ -78,5 +91,5 @@ NSDictionary *TBCommentAttachmentMetadata(id object)
         if (!name.length) name = TBMediaText(TBMediaDictionary(node[@"accessibility"])[@"accessibilityData"]) ?: TBMediaText(node[@"accessibility"]);
         if (name.length) break;
     }
-    return @{@"url": url ?: @"", @"name": name ?: @""};
+    return @{@"url": urls.count ? urls[0] : @"", @"urls": urls, @"name": name ?: @""};
 }

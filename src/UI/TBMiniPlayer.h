@@ -41,6 +41,8 @@
 
 - (void)showSession:(TBPlaybackSession *)session;   // adopt a session and float the bar
 - (void)resumeSessionIfNeeded:(TBPlaybackSession *)session;
+- (CGRect)videoRectInView:(UIView *)view;
+- (void)animateExpansionOfSession:(TBPlaybackSession *)session toView:(UIView *)view animations:(dispatch_block_t)animations completion:(dispatch_block_t)completion;
 - (void)finishExpansionOfSession:(TBPlaybackSession *)session; // hide the bar after the watch surface attaches
 - (void)dismiss;                                     // stop and clear
 

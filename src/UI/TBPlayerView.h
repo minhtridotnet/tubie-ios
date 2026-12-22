@@ -64,7 +64,9 @@
 @property (nonatomic) BOOL advancedGesturesEnabled;
 - (void)reloadGestureSettings;
 - (void)checkSystemVolume;
-@property (nonatomic) BOOL minimizeButtonHidden;     // the watch screen hides it for live streams
+- (void)startVolumeObservation;
+- (void)stopVolumeObservation;
+@property (nonatomic) BOOL minimizeButtonHidden;     // show Close when the watch screen cannot minimize
 
 // The chapters' boundaries as fractions of the duration (0..1) and their titles; nil clears them
 - (void)setChapterFractions:(NSArray *)fractions titles:(NSArray *)titles;

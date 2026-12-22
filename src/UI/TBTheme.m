@@ -715,7 +715,7 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
             p.lineWidth = 2.5;
             p.lineCapStyle = kCGLineCapRound;
             p.lineJoinStyle = kCGLineJoinRound;
-            [(self.dark ? RGB(130, 130, 138) : RGB(160, 160, 168)) setStroke];
+            [(self.dark ? RGB(225, 225, 230) : RGB(160, 160, 168)) setStroke];
             [p stroke];
         });
     }];
@@ -790,6 +790,15 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
         cell.selectedBackgroundView = selected;
     } else {
         cell.selectedBackgroundView = nil;
+    }
+}
+
+- (void)setDisclosureIndicatorForCell:(UITableViewCell *)cell enabled:(BOOL)enabled
+{
+    cell.accessoryView = nil;
+    cell.accessoryType = enabled ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+    if (enabled && self.dark && [UIDevice currentDevice].systemVersion.integerValue < 8) {
+        cell.accessoryView = [[UIImageView alloc] initWithImage:[self disclosureChevronImage]];
     }
 }
 

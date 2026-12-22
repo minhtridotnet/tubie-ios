@@ -257,7 +257,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 }
             } else if (row == 0) {
                 cell.textLabel.text = L(@"Sign in with Google");
-                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             } else if (row == 1) {
                 cell.textLabel.text = L(@"Google client ID");
                 cell.detailTextLabel.text = [account usesOwnClientId] ? L(@"Custom") : L(@"Default");
@@ -271,7 +271,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             if (row == 0) {
                 cell.textLabel.text = L(@"Quality");
                 cell.detailTextLabel.text = [TBSettingsViewController qualityTitle:[TBSettings preferredQuality]];
-                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             } else if (row == 1) {
                 cell.textLabel.text = L(@"Autoplay next video");
                 cell.accessoryView = [self switchOn:[TBSettings autoplayNext] tag:tag];
@@ -305,7 +305,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             cell.textLabel.text = titles[(NSUInteger)row];
             if (row == 3) {
                 cell.detailTextLabel.text = [NSString stringWithFormat:L(@"%ld seconds"), (long)[TBSettings skipSeconds]];
-                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             } else {
                 NSArray *enabled = @[@([TBSettings volumeBrightnessGesture]), @([TBSettings twoFingerTapGesture]),
                                      @([TBSettings skipGesture]), @NO, @([TBSettings holdSpeedGesture]), @([TBSettings pinchFullscreenGesture])];
@@ -323,7 +323,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.textLabel.text = L(@"Categories");
                 NSArray *cats = [[NSUserDefaults standardUserDefaults] arrayForKey:@"sponsorBlockCategories"] ?: @[];
                 cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)cats.count];
-                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             }
             break;
         case TBSectionCaptions:
@@ -335,7 +335,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.textLabel.text = L(@"Caption language");
                 NSString *lang = [TBSettings captionsLanguage];
                 cell.detailTextLabel.text = lang.length ? [TBSettingsViewController nameForCode:lang in:[TBSettingsViewController languages]] : L(@"Device language");
-                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             }
             break;
         case TBSectionContent:
@@ -346,7 +346,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.textLabel.text = L(@"Region");
                 cell.detailTextLabel.text = [TBSettingsViewController nameForCode:[TBSettings contentRegion] in:[TBSettingsViewController regions]];
             }
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             break;
         case TBSectionPrivacy:
             if (row == 0) {

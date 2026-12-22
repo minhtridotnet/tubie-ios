@@ -2,6 +2,10 @@
 
 ## 0.5.9
 
+- Animate mini-player expansion and minimization by swipe or tap, and hide Close on minimizable videos.
+- Improve centered controls, split timestamps, extend the scrubber, and respond faster to hardware volume changes.
+- Keep video below the status bar, fix legacy dark disclosure indicators, and look up missing uploader avatars on collaborative videos.
+- Show a consistent comment GIF placeholder and decode small first-frame WebP previews when enabled.
 - Recognize finished broadcasts, look up additional recording formats, and check completed playlists and adaptive indexes for the full recording.
 - Add hold-to-2× and two-finger play/pause in Shorts using the existing gesture settings, with a short single-tap delay when enabled.
 - Remove the duplicate replay icon implementation that prevented the app from compiling.
