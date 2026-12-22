@@ -1138,16 +1138,19 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
             NSString *surfaceKey = TBStr(vm[@"commentSurfaceKey"]) ?: TBStr(props[@"commentSurfaceKey"]);
             NSDictionary *media = nil;
             NSMutableArray *previewURLs = [NSMutableArray array];
+            NSMutableArray *animatedURLs = [NSMutableArray array];
             for (id node in @[surfaces[surfaceKey ?: @""] ?: @{}, vm ?: @{}, props ?: @{}, payload ?: @{}]) {
                 NSDictionary *candidate = TBCommentAttachmentMetadata(node);
                 if (!candidate) continue;
                 if (!media || (![media[@"name"] length] && [candidate[@"name"] length])) media = candidate;
                 for (NSString *url in candidate[@"urls"]) if (previewURLs.count < 3 && ![previewURLs containsObject:url]) [previewURLs addObject:url];
+                for (NSString *url in candidate[@"animatedURLs"]) if (animatedURLs.count < 3 && ![animatedURLs containsObject:url]) [animatedURLs addObject:url];
             }
             if (media) {
                 c.hasMediaAttachment = YES;
                 c.mediaURL = previewURLs.firstObject;
                 c.mediaPreviewURLs = previewURLs;
+                c.mediaAnimatedURLs = animatedURLs;
                 c.mediaName = media[@"name"];
             }
             c.publishedText = TBStr(props[@"publishedTime"]);
@@ -1216,6 +1219,9 @@ static NSString *TBGenerateCPN(void)
     info.author = TBStr(details[@"author"]);
     info.channelId = TBStr(details[@"channelId"]);
     info.lengthSeconds = TBDbl(details[@"lengthSeconds"]);
+    NSDictionary *micro = TBDict(TBDict(response[@"microformat"])[@"playerMicroformatRenderer"]);
+    NSDictionary *broadcast = TBDict(micro[@"liveBroadcastDetails"]);
+    [info updateLiveStateWithDetails:details broadcast:broadcast];
     NSTimeInterval resumeSec = TBDbl(details[@"initialStartTimeSeconds"]) ?: (TBDbl(details[@"playbackPosition"]) ?: TBDbl(details[@"startSeconds"]));
     if (resumeSec > 0) info.resumePosition = resumeSec;
 
@@ -1260,7 +1266,7 @@ static NSString *TBGenerateCPN(void)
         NSString *url = [TBPlayerClient directURLForFormat:format];
         NSString *mime = TBStr(format[@"mimeType"]) ?: @"";
         NSDictionary *initRange = TBDict(format[@"initRange"]), *indexRange = TBDict(format[@"indexRange"]);
-        if (!url.length || !initRange || !indexRange) continue;
+        if (!url.length || ((!initRange || !indexRange) && !info.liveBroadcastEnded)) continue;
         NSString *codecs = [TBMediaSelection codecsFromMIME:mime];
         BOOL video = [mime hasPrefix:@"video/mp4;"] && [TBMediaSelection codecs:codecs requireVideo:YES requireAudio:NO] && [codecs rangeOfString:@","].location == NSNotFound;
         BOOL audio = [mime hasPrefix:@"audio/mp4;"] && [codecs isEqualToString:@"mp4a.40.2"];
@@ -1279,6 +1285,16 @@ static NSString *TBGenerateCPN(void)
         d.indexStart = (long long)TBDbl(indexRange[@"start"]);
         d.indexEnd = (long long)TBDbl(indexRange[@"end"]);
         d.contentLength = (long long)TBDbl(format[@"contentLength"]);
+        if (info.liveBroadcastEnded && d.contentLength <= 0) {
+            // The signed media URL can carry the file length even when adaptive metadata omits it.
+            for (NSString *field in [[NSURL URLWithString:url].query componentsSeparatedByString:@"&"]) {
+                if (![field hasPrefix:@"clen="]) continue;
+                NSScanner *scanner = [NSScanner scannerWithString:[field substringFromIndex:5]];
+                long long length = 0;
+                if ([scanner scanLongLong:&length] && [scanner isAtEnd] && length > 0) d.contentLength = length;
+                break;
+            }
+        }
         d.duration = TBDbl(format[@"approxDurationMs"]) / 1000.0;
         d.audioSampleRate = TBInt(format[@"audioSampleRate"]);
         d.audioChannels = TBInt(format[@"audioChannels"]);
@@ -1288,7 +1304,10 @@ static NSString *TBGenerateCPN(void)
         d.isDefaultAudio = d.audioRank >= TBAudioDefault;
         d.audioTrackName = TBStr(track[@"displayName"]);
         d.audioTrackId = TBStr(track[@"id"]);
-        if (d.indexEnd <= d.indexStart || d.indexEnd > 2000000) continue;
+        if (d.indexEnd <= d.indexStart || d.indexEnd > 2000000) {
+            if (!info.liveBroadcastEnded || d.contentLength <= 0 || d.duration <= 0 || d.indexEnd > 2000000) continue;
+            d.indexStart = d.indexEnd = 0;   // the proxy probes a bounded prefix for the sidx
+        }
         [video ? dashVideo : dashAudio addObject:d];
     }
     [dashVideo sortUsingComparator:^NSComparisonResult(TBDashFormat *a, TBDashFormat *b) {
@@ -1313,9 +1332,6 @@ static NSString *TBGenerateCPN(void)
         if (ct.url.length) [tracks addObject:ct];
     }
     info.captionTracks = tracks;
-    NSDictionary *micro = TBDict(TBDict(response[@"microformat"])[@"playerMicroformatRenderer"]);
-    NSDictionary *broadcast = TBDict(micro[@"liveBroadcastDetails"]);
-    [info updateLiveStateWithDetails:details broadcast:broadcast];
     if (info.liveBroadcastEnded) {
         NSString *start = TBStr(broadcast[@"startTimestamp"]), *end = TBStr(broadcast[@"endTimestamp"]);
         if ([start hasSuffix:@"Z"] && [end hasSuffix:@"Z"]) {

@@ -56,3 +56,74 @@ done:
     WebPDemuxDelete(demux);
     return result;
 }
+
+int TBWebPAnimation(const uint8_t *bytes, size_t length, int maxCanvas, int maxSide, int maxFrames,
+                    size_t budget, TBWebPFrameCallback callback, void *context, int *durationMs)
+{
+    if (!bytes || length < 12 || length > 2 * 1024 * 1024 || memcmp(bytes, "RIFF", 4) || memcmp(bytes + 8, "WEBP", 4) ||
+        maxCanvas <= 0 || maxCanvas > 1024 || maxSide <= 0 || maxSide > 192 || maxFrames < 2 || maxFrames > 48 || !callback || !durationMs) return 0;
+    WebPData data = { bytes, length };
+    WebPDemuxer *demux = WebPDemux(&data);
+    if (!demux) return 0;
+    uint32_t w = WebPDemuxGetI(demux, WEBP_FF_CANVAS_WIDTH), h = WebPDemuxGetI(demux, WEBP_FF_CANVAS_HEIGHT);
+    uint32_t count = WebPDemuxGetI(demux, WEBP_FF_FRAME_COUNT);
+    int result = 0;
+    WebPAnimDecoder *decoder = NULL;
+    uint8_t *scaled = NULL;
+    if (!w || !h || w > (uint32_t)maxCanvas || h > (uint32_t)maxCanvas || count < 2 || count > 120) goto done;
+    int delays[120], total = 0;
+    WebPIterator frame;
+    if (!WebPDemuxGetFrame(demux, 1, &frame)) goto done;
+    uint32_t i = 0;
+    do {
+        if (!frame.complete || i >= count || frame.duration < 0 || frame.duration > 12000) break;
+        delays[i++] = frame.duration < 11 ? 100 : frame.duration;
+        total += delays[i - 1];
+    } while (total <= 12000 && WebPDemuxNextFrame(&frame));
+    WebPDemuxReleaseIterator(&frame);
+    if (i != count || total <= 0 || total > 12000) goto done;
+
+    uint32_t longest = w > h ? w : h;
+    uint32_t scale = longest > (uint32_t)maxSide ? longest : (uint32_t)maxSide;
+    int outW = (int)((w * maxSide + scale - 1) / scale), outH = (int)((h * maxSide + scale - 1) / scale);
+    size_t frameBytes = (size_t)outW * outH * 4;
+    size_t available = budget / frameBytes;
+    int samples = (total + 99) / 100;  // at most ten frames per second
+    if (samples < 2) samples = 2;
+    if (samples > maxFrames) samples = maxFrames;
+    if ((size_t)samples > available) samples = (int)available;
+    if (samples < 2) goto done;
+    scaled = malloc(frameBytes);
+    if (!scaled) goto done;
+    WebPAnimDecoderOptions options;
+    if (!WebPAnimDecoderOptionsInit(&options)) goto done;
+    options.color_mode = MODE_rgbA;
+    options.use_threads = 0;
+    decoder = WebPAnimDecoderNew(&data, &options);
+    if (!decoder) goto done;
+    int sample = 0, end = 0;
+    for (i = 0; i < count; i++) {
+        uint8_t *pixels = NULL;
+        int timestamp = 0;
+        if (!WebPAnimDecoderGetNext(decoder, &pixels, &timestamp) || !pixels) goto done;
+        end += delays[i];
+        if (sample >= samples || sample * total / samples >= end) continue;
+        for (int y = 0; y < outH; y++) {
+            size_t sourceY = (size_t)y * h / outH;
+            for (int x = 0; x < outW; x++) {
+                size_t sourceX = (size_t)x * w / outW;
+                memcpy(scaled + ((size_t)y * outW + x) * 4, pixels + (sourceY * w + sourceX) * 4, 4);
+            }
+        }
+        do {
+            if (!callback(scaled, outW, outH, context)) goto done;
+            sample++;
+        } while (sample < samples && sample * total / samples < end);
+    }
+    if (sample == samples) { *durationMs = total; result = samples; }
+done:
+    if (decoder) WebPAnimDecoderDelete(decoder);
+    free(scaled);
+    WebPDemuxDelete(demux);
+    return result;
+}

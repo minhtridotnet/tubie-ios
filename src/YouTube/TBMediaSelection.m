@@ -154,6 +154,40 @@ static NSDictionary *TBParseAttributes(NSString *list)
     return ended && pending == 0 ? total : 0;
 }
 
++ (NSString *)legacyRecordingPlaylist:(NSString *)text baseURL:(NSURL *)base
+{
+    if (![self legacyPlaylistIsCompatible:text baseURL:base] || [self completedPlaylistDuration:text] <= 0) return nil;
+    NSMutableArray *lines = [NSMutableArray array];
+    BOOL byteRanges = NO;
+    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (!line.length || [line hasPrefix:@"#EXT-X-VERSION:"]) continue;
+        // Features requiring a newer media format or an incomplete/delta playlist cannot be downgraded.
+        if ([line hasPrefix:@"#EXT-X-MAP:"] || [line hasPrefix:@"#EXT-X-GAP"] || [line hasPrefix:@"#EXT-X-SKIP:"] ||
+            [line hasPrefix:@"#EXT-X-I-FRAMES-ONLY"] || [line hasPrefix:@"#EXT-X-DEFINE:"]) return nil;
+        if ([line hasPrefix:@"#EXT-X-KEY:"]) {
+            NSDictionary *attrs = TBParseAttributes([line substringFromIndex:@"#EXT-X-KEY:".length]);
+            if ([attrs[@"METHOD"] isEqualToString:@"NONE"] && attrs.count == 1) { [lines addObject:line]; continue; }
+            if (![attrs[@"METHOD"] isEqualToString:@"AES-128"] || ![attrs[@"URI"] length] ||
+                (attrs[@"KEYFORMAT"] && ![attrs[@"KEYFORMAT"] isEqualToString:@"identity"]) ||
+                (attrs[@"KEYFORMATVERSIONS"] && ![attrs[@"KEYFORMATVERSIONS"] isEqualToString:@"1"])) return nil;
+            for (NSString *name in attrs) if (![@[@"METHOD", @"URI", @"IV", @"KEYFORMAT", @"KEYFORMATVERSIONS"] containsObject:name]) return nil;
+            // Identity is the default HLS key format. Preserve the key URI and IV for the system player.
+            line = [NSString stringWithFormat:@"#EXT-X-KEY:METHOD=AES-128,URI=\"%@\"", attrs[@"URI"]];
+            if (attrs[@"IV"]) line = [line stringByAppendingFormat:@",IV=%@", attrs[@"IV"]];
+        }
+        if ([line hasPrefix:@"#EXT-X-BYTERANGE:"]) byteRanges = YES;
+        // A closed, complete segment list does not require low-latency or live reload hints.
+        if ([line hasPrefix:@"#EXT-X-PART:"] || [line hasPrefix:@"#EXT-X-PART-INF:"] || [line hasPrefix:@"#EXT-X-SERVER-CONTROL:"] ||
+            [line hasPrefix:@"#EXT-X-PRELOAD-HINT:"] || [line hasPrefix:@"#EXT-X-RENDITION-REPORT:"] || [line hasPrefix:@"#EXT-X-START:"]) continue;
+        [lines addObject:line];
+    }
+    if (!lines.count || ![lines[0] isEqualToString:@"#EXTM3U"]) return nil;
+    // RFC 8216 version 3 permits fractional EXTINF; byte ranges require version 4.
+    [lines insertObject:byteRanges ? @"#EXT-X-VERSION:4" : @"#EXT-X-VERSION:3" atIndex:1];
+    return [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+}
+
 + (BOOL)duration:(NSTimeInterval)duration coversRecording:(NSTimeInterval)expected
 {
     if (!isfinite(duration) || duration <= 0) return NO;

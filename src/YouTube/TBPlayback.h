@@ -13,11 +13,15 @@
 @property (nonatomic) NSInteger progressiveHeight;
 @property (nonatomic, copy) NSString *progressiveUserAgent;
 @property (nonatomic, copy) NSString *selectionKey;
+@property (nonatomic, strong) TBVariant *selectedVariant; // actual rendition, including when the quality UI says Auto
 @property (nonatomic) TBAudioRank audioRank;
 @property (nonatomic) BOOL isLive;
 - (BOOL)hasHLS;
 - (BOOL)isRemuxed;                                          // the renditions are adaptive MP4 files converted by the proxy
 @end
+
+// A stable recording-rendition identity within a client/format family, independent of signed URL expiry.
+NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant);
 
 @interface TBPlayback : NSObject
 

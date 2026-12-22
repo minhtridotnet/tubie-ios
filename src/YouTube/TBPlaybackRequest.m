@@ -25,6 +25,7 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic) BOOL knownLive;
 @property (nonatomic) BOOL recordingOnly;
 @property (nonatomic) BOOL sawPostLiveDvr;
+@property (nonatomic) BOOL hasFinishedDuration;
 @property (nonatomic) NSTimeInterval recordingDuration;
 @property (nonatomic, strong) NSMutableArray *archiveDashInfos;
 @property (nonatomic) BOOL seekingOriginal;
@@ -50,10 +51,13 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 - (void)askNextClient;
 - (void)askResolver;
 - (void)finishNativeFallback;
+- (void)finishError;
 - (void)considerResolverAlternatives:(TBPlayerInfo *)info;
 - (void)considerAlternatives:(TBPlayerInfo *)info client:(TBClient)client;
 - (void)tryProgressive:(TBPlayerInfo *)info client:(TBClient)client index:(NSUInteger)index;
 - (void)continueAfterHLS:(TBPlayerInfo *)info action:(TBHLSFailureAction)action;
+- (BOOL)acceptRemuxInfo:(TBPlayerInfo *)info variants:(NSArray *)variants key:(NSString *)key;
+- (void)tryNextRecordingDash;
 @end
 
 // Keep metadata from earlier responses when a different client or the optional resolver supplies the media.
@@ -90,9 +94,10 @@ static BOOL TBRecordingCandidate(TBPlayerInfo *info)
 
 static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval duration)
 {
-    return format.url.length && format.indexEnd > format.indexStart && format.indexStart >= 0 &&
-        format.indexEnd <= 2000000 && format.contentLength > format.indexEnd &&
-        (format.duration <= 0 || [TBMediaSelection duration:format.duration coversRecording:duration]);
+    if (!format.url.length || format.indexStart < 0 || format.indexEnd < 0 || format.indexEnd > 2000000 || format.contentLength <= format.indexEnd) return NO;
+    if (format.indexEnd == 0 && format.duration <= 0) return NO; // only probe unindexed formats with a known media duration
+    if (format.indexEnd > 0 && format.indexEnd <= format.indexStart) return NO;
+    return format.duration <= 0 || [TBMediaSelection duration:format.duration coversRecording:duration];
 }
 
 @implementation TBPlaybackRequest
@@ -242,23 +247,16 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 
 - (BOOL)tryRemux:(TBPlayerInfo *)info
 {
-    if (self.mp4Only || !info) return NO;
+    if (self.mp4Only || !info || self.recordingOnly) return NO;
     NSString *key = [self keyForInfo:info kind:@"dash"];
     if ([self.failedSelections containsObject:key]) return NO;
-    if (self.recordingOnly) {
-        if (!TBRecordingCandidate(info) || info.isPostLiveDvr || self.recordingDuration <= 0 ||
-            !TBIndexedRecordingFormat(info.dashAudio, self.recordingDuration)) return NO;
-        NSMutableArray *complete = [NSMutableArray array];
-        for (TBDashFormat *format in info.dashVideo) {
-            if (!TBIndexedRecordingFormat(format, self.recordingDuration)) continue;
-            format.recordingDuration = self.recordingDuration;
-            [complete addObject:format];
-        }
-        info.dashVideo = complete;
-        info.dashAudio.recordingDuration = self.recordingDuration;
-    }
     NSArray *variants = [TBPlayback remuxVariantsForInfo:info];
     if (!variants.count) return NO;
+    return [self acceptRemuxInfo:info variants:variants key:key];
+}
+
+- (BOOL)acceptRemuxInfo:(TBPlayerInfo *)info variants:(NSArray *)variants key:(NSString *)key
+{
     [self useInfo:info];
     self.source.variants = variants;
     TBAudioRendition *sound = [[TBAudioRendition alloc] init];
@@ -270,6 +268,50 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     self.source.audioRenditions = @[sound];
     if (info.progressiveAudioRank < sound.audioRank) self.source.progressiveURL = nil;
     return [self acceptSourceWithRank:sound.audioRank key:key];
+}
+
+- (NSArray *)remainingRecordingVariants:(NSArray *)variants key:(NSString *)key
+{
+    if (!self.recordingOnly) return variants;
+    NSMutableArray *remaining = [NSMutableArray array];
+    for (TBVariant *v in variants) if (![self.failedSelections containsObject:TBRecordingVariantKey(key, v)]) [remaining addObject:v];
+    return remaining;
+}
+
+- (void)tryNextRecordingDash
+{
+    if (![self isActive]) return;
+    if (self.mp4Only) { [self finishError]; return; }
+    while (self.archiveDashInfos.count) {
+        TBPlayerInfo *info = self.archiveDashInfos.firstObject;
+        [self.archiveDashInfos removeObjectAtIndex:0];
+        NSString *key = [self keyForInfo:info kind:@"dash"];
+        if ([self.failedSelections containsObject:key] || !TBRecordingCandidate(info) ||
+            (info.isPostLiveDvr && !self.hasFinishedDuration) || self.recordingDuration <= 0 ||
+            !TBIndexedRecordingFormat(info.dashAudio, self.recordingDuration)) continue;
+        NSMutableArray *complete = [NSMutableArray array];
+        for (TBDashFormat *format in info.dashVideo) {
+            if (!TBIndexedRecordingFormat(format, self.recordingDuration)) continue;
+            format.recordingDuration = self.recordingDuration;
+            [complete addObject:format];
+        }
+        info.dashVideo = complete;
+        info.dashAudio.recordingDuration = self.recordingDuration;
+        NSArray *variants = [self remainingRecordingVariants:[TBPlayback remuxVariantsForInfo:info] key:key];
+        if (!variants.count) continue;
+        NSUInteger operation = ++self.operation;
+        TBHTTPTask *task = [TBPlayback prepareRecordingVariants:variants audio:info.dashAudio completion:^(NSArray *ready, NSError *error) {
+            if (![self isCurrentOperation:operation]) return;
+            self.inner = nil;
+            if (ready.count && !error && [self acceptRemuxInfo:info variants:ready key:key]) return;
+            if (error) self.lastError = error;
+            NSLog(@"[Tubie] Recording %@ %@: adaptive validation returned %lu renditions", self.videoId, key, (unsigned long)ready.count);
+            [self tryNextRecordingDash];
+        }];
+        [self keepTask:task operation:operation];
+        return;
+    }
+    [self finishError];
 }
 
 - (void)finishError
@@ -308,6 +350,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     TBHTTPTask *task = [TBPlayback fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent recording:self.recordingOnly duration:self.recordingDuration completion:^(NSArray *variants, NSArray *audio, NSError *error) {
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
+        variants = [self remainingRecordingVariants:variants key:key];
         if (!variants.count || error) {
             self.lastError = error ?: [TBPlayback badPlaylistError];
             [self continueAfterHLS:info action:action];
@@ -334,11 +377,12 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     }
     if (self.nativeRemuxAllowed && [self tryRemux:self.dashInfo]) return;
     if (self.recordingOnly) {
-        NSArray *candidates = [self.archiveDashInfos sortedArrayUsingComparator:^NSComparisonResult(TBPlayerInfo *a, TBPlayerInfo *b) {
+        [self.archiveDashInfos sortUsingComparator:^NSComparisonResult(TBPlayerInfo *a, TBPlayerInfo *b) {
             if (a.dashAudio.audioRank == b.dashAudio.audioRank) return NSOrderedSame;
             return a.dashAudio.audioRank > b.dashAudio.audioRank ? NSOrderedAscending : NSOrderedDescending;
         }];
-        for (TBPlayerInfo *info in candidates) if ([self tryRemux:info]) return;
+        [self tryNextRecordingDash];
+        return;
     }
     [self finishError];
 }
@@ -346,8 +390,12 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 - (void)considerResolverAlternatives:(TBPlayerInfo *)info
 {
     if (![self isActive]) return;
-    if ([self tryRemux:info]) return;
-    if (!self.mp4Only && [TBPlayback patchDashFormatsIn:self.dashInfo withResolverFormats:self.resolverFormats] && [self tryRemux:self.dashInfo]) return;
+    if (self.recordingOnly) {
+        if (!self.mp4Only && TBRecordingCandidate(info) && info.dashVideo.count && info.dashAudio) [self.archiveDashInfos addObject:info];
+    } else {
+        if ([self tryRemux:info]) return;
+        if (!self.mp4Only && [TBPlayback patchDashFormatsIn:self.dashInfo withResolverFormats:self.resolverFormats] && [self tryRemux:self.dashInfo]) return;
+    }
     NSLog(@"[Tubie] Resolver: no usable formats for %@", self.videoId);
     if (self.clientIndex < self.clients.count) [self askNextClient];
     else [self finishNativeFallback];
@@ -377,8 +425,10 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
             [self considerResolverAlternatives:nil];
             return;
         }
-        if (self.recordingOnly && isfinite(info.lengthSeconds) && info.lengthSeconds > 0)
-            self.recordingDuration = MAX(self.recordingDuration, info.lengthSeconds);
+        if (self.recordingOnly && isfinite(info.lengthSeconds) && info.lengthSeconds > 0) {
+            self.recordingDuration = self.hasFinishedDuration ? MAX(self.recordingDuration, info.lengthSeconds) : info.lengthSeconds;
+            self.hasFinishedDuration = YES;
+        }
         if (info.progressiveURL.length && !info.isLive) {
             TBProgressiveFormat *candidate = info.progressiveCandidates.firstObject;
             NSString *key = [self keyForProgressive:candidate info:info];
@@ -447,7 +497,8 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
         NSString *type = [responseHeaders[@"content-type"] lowercaseString];
-        if (status == 401 || status == 403 || status == 404 || status == 410 || [type hasPrefix:@"text/html"]) {
+        if (status == 401 || status == 403 || status == 404 || status == 410 || [type hasPrefix:@"text/html"] ||
+            (self.recordingOnly && (status == 429 || status >= 500))) {
             NSLog(@"[Tubie] Playback: direct MP4 refused (HTTP %ld), trying fallback", (long)status);
             [self tryProgressive:info client:client index:index + 1];
             return;
@@ -472,8 +523,14 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         [self beginRecordingLookup];
     if (self.recordingOnly) {
         self.sawPostLiveDvr |= info.isPostLiveDvr;
-        if (!info.isLive && info.lengthSeconds > 0 && isfinite(info.lengthSeconds))
-            self.recordingDuration = MAX(self.recordingDuration, info.lengthSeconds);
+        if (!info.isLive && info.lengthSeconds > 0 && isfinite(info.lengthSeconds)) {
+            if (!info.isPostLiveDvr) {
+                self.recordingDuration = self.hasFinishedDuration ? MAX(self.recordingDuration, info.lengthSeconds) : info.lengthSeconds;
+                self.hasFinishedDuration = YES;
+            } else if (!self.hasFinishedDuration) self.recordingDuration = MAX(self.recordingDuration, info.lengthSeconds);
+        }
+        NSLog(@"[Tubie] Recording %@ client %ld status %@, duration %.0fs, post-live %d, MP4 %lu, HLS %d, DASH %lu", self.videoId, (long)client,
+              info.status ?: @"unknown", info.lengthSeconds, info.isPostLiveDvr, (unsigned long)info.progressiveCandidates.count, (int)(info.hlsManifestURL.length > 0), (unsigned long)info.dashVideo.count);
     }
     if (info.liveBroadcastEnded || (recording && info.lengthSeconds > 0 && [info.status isEqualToString:@"OK"])) self.knownLive = NO;
     TBMergePlayerMetadata(info, self.metadata);

@@ -11,6 +11,7 @@
 + (BOOL)legacyPlaylistIsCompatible:(NSString *)text baseURL:(NSURL *)base;
 // A closed HLS media playlist with complete positive-length segments, or zero if incomplete.
 + (NSTimeInterval)completedPlaylistDuration:(NSString *)text;
++ (NSString *)legacyRecordingPlaylist:(NSString *)text baseURL:(NSURL *)base;
 + (BOOL)duration:(NSTimeInterval)duration coversRecording:(NSTimeInterval)expected;
 + (NSArray *)variantsFromMaster:(NSString *)text baseURL:(NSURL *)base audioRenditions:(NSArray **)renditions;
 @end

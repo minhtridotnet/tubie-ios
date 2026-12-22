@@ -3,6 +3,7 @@
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
+#import <limits.h>
 
 // Timestamps are shifted by this much (90 kHz units) so that DTS never goes below zero (edit lists move the
 // pictures earlier, B-frames put DTS before PTS)
@@ -228,6 +229,7 @@ typedef struct {
     if (end - start < 24) return @"short sidx";
     const uint8_t *p = b + start;
     uint8_t version = p[0];
+    if (version > 1) return @"unsupported sidx version";
     uint32_t timescale = TBBE32(p + 8);
     NSUInteger o = 12;
     if (end-start < (version==1 ? 32 : 24)) return @"short sidx timestamp";
@@ -239,6 +241,7 @@ typedef struct {
     o += 4;
     if (start + o + (NSUInteger)count * 12 > end) return @"truncated sidx";
     if (!timescale) return @"sidx without timescale";
+    if (fileOffset < 0 || firstOffset > (uint64_t)(LLONG_MAX - fileOffset) || earliest > LLONG_MAX) return @"sidx offset or time overflow";
     if (!self.timescale) self.timescale = timescale;
     NSMutableArray *fragments = [NSMutableArray arrayWithCapacity:count];
     long long offset = fileOffset + (long long)firstOffset;
@@ -247,6 +250,9 @@ typedef struct {
         uint32_t sizeField = TBBE32(p + o + i * 12);
         uint32_t duration = TBBE32(p + o + i * 12 + 4);
         if (sizeField & 0x80000000) return @"nested sidx";   // (a reference to another index: not YouTube's layout)
+        if (!sizeField || !duration || offset > LLONG_MAX - sizeField || time > LLONG_MAX - duration) return @"invalid sidx fragment";
+        if (timescale != self.timescale && ((double)time * self.timescale / timescale >= (double)LLONG_MAX ||
+            (double)duration * self.timescale / timescale >= (double)LLONG_MAX)) return @"sidx time overflow";
         TBDashFragment *f = [[TBDashFragment alloc] init];
         f.offset = offset;
         f.size = sizeField & 0x7FFFFFFF;
@@ -345,7 +351,7 @@ typedef struct {
                 BOOL haveFirstFlags = NO;
                 if ((flags & 0x000004) && o+4>len) return;
                 if (flags & 0x000004) { firstFlags = TBBE32(p + o); o += 4; haveFirstFlags = YES; }
-                if (sampleCount > 65536) sampleCount = 65536;
+                if (!sampleCount || sampleCount > 65536) return;
                 NSUInteger per = ((flags & 0x100) ? 4 : 0) + ((flags & 0x200) ? 4 : 0) + ((flags & 0x400) ? 4 : 0) + ((flags & 0x800) ? 4 : 0);
                 if (o>len || (per>0 && sampleCount>(len-o)/per)) return;
                 for (uint32_t i = 0; i < sampleCount; i++) {
@@ -477,10 +483,11 @@ static void TBAppendTimestamp(NSMutableData *pes, uint8_t prefix, int64_t ts)
 {
     if (index >= self.fragments.count) { if (error) *error = @"no such fragment"; return nil; }
     TBSample *samples = malloc(sizeof(TBSample) * 65536);
+    if (!samples) { if (error) *error = @"out of memory"; return nil; }
     NSUInteger dataStart = 0;
     int64_t baseTime = 0;
     NSInteger count = [self samplesOfFragment:fragment fileOffset:[(TBDashFragment *)self.fragments[index] offset] into:samples dataStart:&dataStart baseTime:&baseTime error:error];
-    if (count < 0) { free(samples); return nil; }
+    if (count <= 0) { free(samples); return nil; }
     const uint8_t *b = fragment.bytes;
     NSUInteger n = fragment.length;
     NSMutableData *out = [NSMutableData dataWithCapacity:n + n / 8 + 4096];
@@ -500,7 +507,7 @@ static void TBAppendTimestamp(NSMutableData *pes, uint8_t prefix, int64_t ts)
     NSUInteger nalLength = (NSUInteger)self.nalLengthSize;
     for (NSInteger i = 0; i < count; i++) {
         TBSample *smp = &samples[i];
-        if (o + smp->size > n) { if (error) *error = @"sample beyond the fragment"; free(samples); return nil; }
+        if (o > n || !smp->size || smp->size > n - o) { if (error) *error = @"sample beyond the fragment"; free(samples); return nil; }
         int64_t dts = (int64_t)((decodeTime - self.editOffset) * scale) + lead;
         int64_t pts = (int64_t)((decodeTime + smp->cts - self.editOffset) * scale) + lead;
         if (pts < dts) pts = dts;
@@ -556,10 +563,11 @@ static void TBAppendTimestamp(NSMutableData *pes, uint8_t prefix, int64_t ts)
 {
     if (index >= self.fragments.count) { if (error) *error = @"no such fragment"; return nil; }
     TBSample *samples = malloc(sizeof(TBSample) * 65536);
+    if (!samples) { if (error) *error = @"out of memory"; return nil; }
     NSUInteger dataStart = 0;
     int64_t baseTime = 0;
     NSInteger count = [self samplesOfFragment:fragment fileOffset:[(TBDashFragment *)self.fragments[index] offset] into:samples dataStart:&dataStart baseTime:&baseTime error:error];
-    if (count < 0) { free(samples); return nil; }
+    if (count <= 0) { free(samples); return nil; }
     const uint8_t *b = fragment.bytes;
     NSUInteger n = fragment.length;
     NSMutableData *out = [NSMutableData dataWithCapacity:n + (NSUInteger)count * 7 + 128];
@@ -575,7 +583,7 @@ static void TBAppendTimestamp(NSMutableData *pes, uint8_t prefix, int64_t ts)
     NSUInteger o = dataStart;
     for (NSInteger i = 0; i < count; i++) {
         NSUInteger size = samples[i].size;
-        if (o + size > n) { if (error) *error = @"sample beyond the fragment"; free(samples); return nil; }
+        if (o > n || !size || size > n - o || size > 8184) { if (error) *error = @"invalid AAC sample size"; free(samples); return nil; }
         NSUInteger frameLength = size + 7;
         uint8_t adts[7] = {
             0xFF, 0xF1,

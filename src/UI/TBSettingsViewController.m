@@ -23,7 +23,6 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     TBSectionContent,
     TBSectionPrivacy,
     TBSectionAdvanced,
-    TBSectionExperimental,
     TBSectionAbout,
     TBSectionCount,
 };
@@ -175,11 +174,10 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionGestures: return 6;
         case TBSectionSponsorBlock: return 2;
         case TBSectionCaptions: return 2;
-        case TBSectionContent: return 2;
+        case TBSectionContent: return 3;
         case TBSectionPrivacy: return 3;
         case TBSectionAppearance: return 1;
         case TBSectionAdvanced: return 3;
-        case TBSectionExperimental: return 1;
         case TBSectionAbout: return 5;
         default: return 0;
     }
@@ -203,7 +201,6 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionPrivacy: return L(@"Privacy");
         case TBSectionAppearance: return L(@"Appearance");
         case TBSectionAdvanced: return L(@"Advanced");
-        case TBSectionExperimental: return L(@"Experimental");
         case TBSectionAbout: return L(@"About");
         default: return nil;
     }
@@ -218,10 +215,9 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\". \"MP4 only\" plays the plain 360p file instead of the adaptive stream.");
         case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
-        case TBSectionContent: return L(@"The language of titles and the region of the explore pages, as YouTube offers them.");
+        case TBSectionContent: return L(@"The language of titles and the region of the explore pages, as YouTube offers them. Static GIFs use less memory; large animations use a still preview.");
         case TBSectionPrivacy: return L(@"Nothing is sent to Google beyond the requests of a visitor without an account. The history stays on this device. Dislike counts come from returnyoutubedislike.com.");
         case TBSectionAdvanced: return L(@"Turn certificate verification off only if the device clock is wrong or the certificate bundle is outdated.");
-        case TBSectionExperimental: return L(@"Comment GIFs are displayed as small still previews to reduce memory use.");
         default: return nil;
     }
 }
@@ -294,11 +290,6 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
             break;
-        case TBSectionExperimental:
-            cell.textLabel.text = L(@"Comment GIF previews");
-            cell.accessoryView = [self switchOn:[TBSettings commentGIFsEnabled] tag:tag];
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            break;
         case TBSectionGestures: {
             NSArray *titles = @[L(@"Volume / brightness"), L(@"Two-finger play/pause"), L(@"Double-tap skip"),
                                 L(@"Skip duration"), L(@"Hold for 2×"), L(@"Pinch / spread fullscreen")];
@@ -342,9 +333,12 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             if (row == 0) {
                 cell.textLabel.text = L(@"Language");
                 cell.detailTextLabel.text = [TBSettingsViewController nameForCode:[TBSettings contentLanguage] in:[TBSettingsViewController languages]];
-            } else {
+            } else if (row == 1) {
                 cell.textLabel.text = L(@"Region");
                 cell.detailTextLabel.text = [TBSettingsViewController nameForCode:[TBSettings contentRegion] in:[TBSettingsViewController regions]];
+            } else {
+                cell.textLabel.text = L(@"Comment GIFs");
+                cell.detailTextLabel.text = @[L(@"Off"), L(@"Static"), L(@"On")][[TBSettings commentGIFMode]];
             }
             [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             break;
@@ -472,7 +466,6 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     else if (sec == TBSectionPlayback && row == 3) [TBSettings setKeepScreenOn:sw.on];
     else if (sec == TBSectionPlayback && row == 4) [TBSettings setProgressiveOnly:sw.on];
     else if (sec == TBSectionPlayback && row == 5) [TBSettings setCenteredControls:sw.on];
-    else if (sec == TBSectionExperimental && row == 0) [TBSettings setCommentGIFsEnabled:sw.on];
     else if (sec == TBSectionGestures && row == 0) [TBSettings setVolumeBrightnessGesture:sw.on];
     else if (sec == TBSectionGestures && row == 1) [TBSettings setTwoFingerTapGesture:sw.on];
     else if (sec == TBSectionGestures && row == 2) [TBSettings setSkipGesture:sw.on];
@@ -561,6 +554,11 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         NSMutableArray *titles = [NSMutableArray arrayWithObject:L(@"Device language")];
         for (NSArray *l in [TBSettingsViewController languages]) { [keys addObject:l[0]]; [titles addObject:l[1]]; }
         [self pushChoiceWithTitle:L(@"Caption language") keys:keys titles:titles selected:[TBSettings captionsLanguage] completion:^(NSString *key) { [TBSettings setCaptionsLanguage:key]; }];
+    } else if (sec == TBSectionContent && row == 2) {
+        [self pushChoiceWithTitle:L(@"Comment GIFs") keys:@[@"0", @"1", @"2"] titles:@[L(@"Off"), L(@"Static"), L(@"On")]
+                        selected:[NSString stringWithFormat:@"%ld", (long)[TBSettings commentGIFMode]] completion:^(NSString *key) {
+            [TBSettings setCommentGIFMode:(TBCommentGIFMode)[key integerValue]];
+        }];
     } else if (sec == TBSectionContent) {
         NSArray *list = row == 0 ? [TBSettingsViewController languages] : [TBSettingsViewController regions];
         NSMutableArray *keys = [NSMutableArray array], *titles = [NSMutableArray array];

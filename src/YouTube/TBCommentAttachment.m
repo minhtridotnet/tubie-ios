@@ -91,5 +91,5 @@ NSDictionary *TBCommentAttachmentMetadata(id object)
         if (!name.length) name = TBMediaText(TBMediaDictionary(node[@"accessibility"])[@"accessibilityData"]) ?: TBMediaText(node[@"accessibility"]);
         if (name.length) break;
     }
-    return @{@"url": urls.count ? urls[0] : @"", @"urls": urls, @"name": name ?: @""};
+    return @{@"url": urls.count ? urls[0] : @"", @"urls": urls, @"animatedURLs": motion, @"name": name ?: @""};
 }

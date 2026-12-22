@@ -13,6 +13,8 @@
 #include <errno.h>
 #include <string.h>
 #include <poll.h>
+#include <limits.h>
+#include <stdio.h>
 
 static const NSUInteger TBProxyMaxFileEntries = 16384;     // (a live stream or multi-hour VOD playlist registers every segment it lists)
 static const NSUInteger TBProxyMaxPlaylistEntries = 512;
@@ -35,6 +37,7 @@ typedef NS_ENUM(NSInteger, TBProxyEntryKind) {
 @property (nonatomic, strong) TBDashIndex *index;     // read on the first request (under @synchronized (entry))
 @property (nonatomic, copy) NSString *indexError;
 @property (nonatomic) NSTimeInterval recordingDuration;
+@property (nonatomic) BOOL recordingPrepared;
 @end
 
 @implementation TBProxyEntry
@@ -55,6 +58,7 @@ typedef NS_ENUM(NSInteger, TBProxyEntryKind) {
 @property (nonatomic, strong) NSCache *segmentCache;
 @property (nonatomic, strong) NSMutableDictionary *servedCounts;   // content type -> @(requests)
 @property (nonatomic, strong) NSMutableDictionary *servedBytes;    // content type -> @(bytes)
+- (TBProxyEntry *)dashEntryForFormat:(TBDashFormat *)format identifier:(NSString **)identifier;
 @end
 
 static NSString * const TBProxyPlaylistName = @"playlist.m3u8";
@@ -399,23 +403,9 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     TBProxyEntry *toWarm = nil;
     @synchronized (self) {
         if (self.listenFD < 0) return nil;
-        NSString *key = [@"x:" stringByAppendingString:format.url];
-        if (format.recordingDuration > 0) key = [key stringByAppendingFormat:@"\narchive:%.6f", format.recordingDuration];
-        for (NSString *name in format.httpHeaders) {
-            if ([[name lowercaseString] isEqualToString:@"user-agent"]) {
-                key = [key stringByAppendingFormat:@"\n%@", format.httpHeaders[name]];
-                break;
-            }
-        }
-        NSString *ident = self.idsByURL[key];
-        TBProxyEntry *entry = ident ? self.entries[ident] : nil;
-        if (!ident || !entry) {
-            entry = [[TBProxyEntry alloc] init];
-            entry.kind = TBProxyEntryDash;
-            entry.url = [NSURL URLWithString:format.url];
-            entry.dash = format;
-            ident = [self addEntry:entry key:key];
-        }
+        NSString *ident = nil;
+        TBProxyEntry *entry = [self dashEntryForFormat:format identifier:&ident];
+        if (!entry) return nil;
         if (!entry.index) toWarm = entry;
         result = [NSString stringWithFormat:@"http://127.0.0.1:%u/%@/x/%@/%@", self.port, self.secret, ident, TBProxyPlaylistName];
     }
@@ -426,6 +416,31 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         });
     }
     return result;
+}
+
+// Called under the registry lock, also by the recording preflight so the player reuses the same index.
+- (TBProxyEntry *)dashEntryForFormat:(TBDashFormat *)format identifier:(NSString **)identifier
+{
+    if (!format.url.length || self.listenFD < 0) return nil;
+    NSString *key = [@"x:" stringByAppendingString:format.url];
+    if (format.recordingDuration > 0) key = [key stringByAppendingFormat:@"\narchive:%.6f", format.recordingDuration];
+    for (NSString *name in format.httpHeaders) {
+        if ([[name lowercaseString] isEqualToString:@"user-agent"]) {
+            key = [key stringByAppendingFormat:@"\n%@", format.httpHeaders[name]];
+            break;
+        }
+    }
+    NSString *ident = self.idsByURL[key];
+    TBProxyEntry *entry = ident ? self.entries[ident] : nil;
+    if (!entry) {
+        entry = [[TBProxyEntry alloc] init];
+        entry.kind = TBProxyEntryDash;
+        entry.url = [NSURL URLWithString:format.url];
+        entry.dash = format;
+        ident = [self addEntry:entry key:key];
+    }
+    if (identifier) *identifier = ident;
+    return entry;
 }
 
 - (void)resetPlaybackState
@@ -649,6 +664,10 @@ static BOOL TBProxyPortAnswers(uint16_t port)
                 TBSendStatus(fd, 415);
                 return;
             }
+            if (recordingDuration > 0 && [UIDevice currentDevice].systemVersion.integerValue < 10) {
+                text = [TBMediaSelection legacyRecordingPlaylist:text baseURL:url];
+                if (!text) { [self countServed:@"HTTP 415" bytes:0]; TBSendStatus(fd, 415); return; }
+            }
             NSString *rewritten = [self rewritePlaylist:text baseURL:url viaDirectory:viaDirectory userAgent:playerHeaders[@"user-agent"]];
             if (self.logRequests) TBLog(@"Proxy playlist from %@: %lu bytes, status %ld, %lu lines", url.host, (unsigned long)collected.length, (long)playlistStatus, (unsigned long)[rewritten componentsSeparatedByString:@"\n"].count);
             [self sendPlaylist:rewritten method:method to:fd];
@@ -670,7 +689,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
 #pragma mark - Adaptive MP4 files
 
 // A byte range of the file, fetched on this thread (YouTube's servers redirect to another host now and then)
-- (NSData *)fetchRangeOf:(NSString *)url start:(long long)start end:(long long)end headers:(NSDictionary *)headers allowShort:(BOOL)allowShort error:(NSString **)error
+- (NSData *)fetchRangeOf:(NSString *)url start:(long long)start end:(long long)end headers:(NSDictionary *)headers allowShort:(BOOL)allowShort verifyRange:(BOOL)verifyRange error:(NSString **)error
 {
     if (start<0 || end<start || end-start>=64LL*1024*1024) { if(error)*error=@"invalid byte range";return nil; }
     long long wanted=end-start+1;
@@ -712,6 +731,14 @@ static BOOL TBProxyPortAnswers(uint16_t port)
             }
             if (status>=500 || status==429 || status==0) { lastError=[NSString stringWithFormat:@"HTTP %ld",(long)status];retryable=YES;break; }
             if (status!=206 && status!=200) { if(error)*error=[NSString stringWithFormat:@"HTTP %ld",(long)status];return nil; }
+            if (status == 206 && verifyRange) {
+                NSString *range = [r.responseHeaders[@"content-range"] lowercaseString];
+                long long first = -1, last = -1;
+                if (!range.length || sscanf([range UTF8String], "bytes %lld-%lld/", &first, &last) != 2 || first != start || last < first || last > end || last - first + 1 != (long long)body.length) {
+                    if (error) *error = @"incorrect media Content-Range";
+                    return nil;
+                }
+            }
             if (body.length==0 || ((long long)body.length<wanted && !allowShort)) {
                 lastError=[NSString stringWithFormat:@"short answer (%lu of %lld bytes)",(unsigned long)body.length,wanted];
                 retryable=YES;
@@ -738,7 +765,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         long long probeEnd=entry.dash.indexEnd>0 ? entry.dash.indexEnd : 65535;
         for (int attempt=0;attempt<3;attempt++) {
             if (entry.dash.contentLength>0) probeEnd=MIN(probeEnd,entry.dash.contentLength-1);
-            NSData *head=[self fetchRangeOf:entry.dash.url start:0 end:probeEnd headers:entry.dash.httpHeaders allowShort:YES error:&problem];
+            NSData *head=[self fetchRangeOf:entry.dash.url start:0 end:probeEnd headers:entry.dash.httpHeaders allowShort:YES verifyRange:entry.dash.recordingDuration > 0 error:&problem];
             index=head ? [TBDashIndex indexWithData:head format:entry.dash error:&problem] : nil;
             if (index || !head || entry.dash.indexEnd>0 || head.length<(NSUInteger)(probeEnd+1)) break;
             probeEnd=MIN(1048575, (probeEnd+1)*4-1);
@@ -752,7 +779,8 @@ static BOOL TBProxyPortAnswers(uint16_t port)
             // Check access to the last fragment before the player starts the recording.
             TBDashFragment *last = index.fragments.lastObject;
             long long tail = last.offset;
-            if (![self fetchRangeOf:entry.dash.url start:tail end:tail headers:entry.dash.httpHeaders allowShort:NO error:&problem]) index = nil;
+            long long probeSize = MIN(1024LL, last.size);
+            if (![self fetchRangeOf:entry.dash.url start:tail end:tail + probeSize - 1 headers:entry.dash.httpHeaders allowShort:NO verifyRange:YES error:&problem]) index = nil;
         }
         if (!index) {
             entry.indexError = problem ?: @"unreadable index";
@@ -767,6 +795,47 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     }
 }
 
+- (NSData *)convertedFragmentForEntry:(TBProxyEntry *)entry index:(TBDashIndex *)index number:(NSUInteger)number error:(NSString **)error
+{
+    NSString *key = [NSString stringWithFormat:@"%@:%lu", entry.registryKey ?: entry.dash.url, (unsigned long)number];
+    NSData *converted = [self.segmentCache objectForKey:key];
+    if (converted) return converted;
+    TBDashFragment *fragment = index.fragments[number];
+    if (fragment.size <= 0 || fragment.offset < 0 || fragment.offset > LLONG_MAX - fragment.size) {
+        if (error) *error = @"invalid fragment range";
+        return nil;
+    }
+    NSTimeInterval started = [NSDate timeIntervalSinceReferenceDate];
+    NSData *raw = [self fetchRangeOf:entry.dash.url start:fragment.offset end:fragment.offset + fragment.size - 1 headers:entry.dash.httpHeaders allowShort:NO verifyRange:entry.dash.recordingDuration > 0 error:error];
+    if (!raw) return nil;
+    NSTimeInterval fetched = [NSDate timeIntervalSinceReferenceDate];
+    converted = entry.dash.isAudio ? [index packedAudioForFragment:number data:raw error:error] : [index transportStreamForFragment:number data:raw error:error];
+    if (converted.length) {
+        [self.segmentCache setObject:converted forKey:key cost:converted.length];
+        if (self.logRequests) TBLog(@"Remux itag %ld fragment %lu: %lu -> %lu bytes, fetch %.2f s, convert %.2f s", (long)entry.dash.itag, (unsigned long)number,
+                                    (unsigned long)raw.length, (unsigned long)converted.length, fetched - started, [NSDate timeIntervalSinceReferenceDate] - fetched);
+    }
+    return converted;
+}
+
+- (BOOL)prepareRecordingDashFormat:(TBDashFormat *)format error:(NSString **)error
+{
+    TBProxyEntry *entry;
+    @synchronized (self) { entry = [self dashEntryForFormat:format identifier:NULL]; }
+    if (!entry) { if (error) *error = @"media proxy unavailable"; return NO; }
+    @synchronized (entry) {
+        if (entry.recordingPrepared) return YES;
+        TBDashIndex *index = [self indexForEntry:entry error:error];
+        if (!index) return NO;
+        TBDashFragment *first = index.fragments.firstObject;
+        if (!first || first.size > 8 * 1024 * 1024) { if (error) *error = @"first recording fragment too large"; return NO; }
+        NSData *converted = [self convertedFragmentForEntry:entry index:index number:0 error:error];
+        if (!converted.length) return NO;
+        entry.recordingPrepared = YES;
+        return YES;
+    }
+}
+
 // "playlist.m3u8" or "<n>.ts" / "<n>.aac"
 - (void)serveDash:(TBProxyEntry *)entry name:(NSString *)name method:(NSString *)method label:(NSString *)label to:(int)fd
 {
@@ -774,36 +843,22 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     TBDashIndex *index = [self indexForEntry:entry error:&problem];
     if (!index) { [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return; }
     if ([name isEqualToString:TBProxyPlaylistName]) {
+        if (entry.dash.recordingDuration > 0 && ![self prepareRecordingDashFormat:entry.dash error:&problem]) {
+            TBLog(@"Recording itag %ld first fragment unavailable: %@", (long)entry.dash.itag, problem);
+            [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return;
+        }
         [self sendPlaylist:[index mediaPlaylist] method:method to:fd];
         return;
     }
     NSInteger n = [[name stringByDeletingPathExtension] integerValue];
     BOOL numeric = [[name stringByDeletingPathExtension] rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound;
     if (!numeric || n < 0 || (NSUInteger)n >= index.fragments.count) { [self countServed:@"HTTP 404" bytes:0]; TBSendStatus(fd, 404); return; }
-    TBDashFragment *fragment = index.fragments[(NSUInteger)n];
-    NSTimeInterval started = [NSDate timeIntervalSinceReferenceDate];
-    NSString *cacheKey=[NSString stringWithFormat:@"%@:%ld",entry.dash.url,(long)n];
-    NSData *converted=[self.segmentCache objectForKey:cacheKey];
-    NSUInteger rawLength=0;NSTimeInterval fetched=started;
-    if (!converted) {
-        NSData *raw=[self fetchRangeOf:entry.dash.url start:fragment.offset end:fragment.offset+fragment.size-1 headers:entry.dash.httpHeaders allowShort:NO error:&problem];
-        if (!raw) {
-            TBLog(@"Remux: fragment %ld of itag %ld could not be fetched: %@",(long)n,(long)entry.dash.itag,problem);
-            [self countServed:@"HTTP 502" bytes:0];TBSendStatus(fd,502);return;
-        }
-        rawLength=raw.length;fetched=[NSDate timeIntervalSinceReferenceDate];
-        converted=entry.dash.isAudio ? [index packedAudioForFragment:(NSUInteger)n data:raw error:&problem] : [index transportStreamForFragment:(NSUInteger)n data:raw error:&problem];
-        if (!converted) {
-            TBLog(@"Remux: fragment %ld of itag %ld could not be converted: %@",(long)n,(long)entry.dash.itag,problem);
-            [self countServed:@"HTTP 502" bytes:0];TBSendStatus(fd,502);return;
-        }
-        [self.segmentCache setObject:converted forKey:cacheKey cost:converted.length];
+    NSData *converted = [self convertedFragmentForEntry:entry index:index number:(NSUInteger)n error:&problem];
+    if (!converted.length) {
+        TBLog(@"Remux: fragment %ld of itag %ld could not be served: %@", (long)n, (long)entry.dash.itag, problem);
+        [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return;
     }
     NSString *type = entry.dash.isAudio ? @"audio/aac" : @"video/MP2T";
-    if (self.logRequests) {
-        TBLog(@"Remux %@ fragment %ld: %lu -> %lu bytes, fetch %.2f s, convert %.2f s", label, (long)n, (unsigned long)rawLength, (unsigned long)converted.length,
-              fetched - started, [NSDate timeIntervalSinceReferenceDate] - fetched);
-    }
     [self countServed:type bytes:0];
     NSString *head = [NSString stringWithFormat:@"HTTP/1.1 200 OK\r\nContent-Type: %@\r\nContent-Length: %lu\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n", type, (unsigned long)converted.length];
     if (TBSendString(fd, head) && ![method isEqualToString:@"HEAD"]) {

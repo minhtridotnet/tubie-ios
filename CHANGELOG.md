@@ -2,6 +2,10 @@
 
 ## 0.5.9
 
+- Preflight completed livestream recordings, retry individual failed renditions, and normalize compatible legacy HLS recording playlists.
+- Add downward mini-player dismissal and retain completed videos with Replay.
+- Simplify Now Playing controls and restore the combined timestamp beside the full-width scrubber.
+- Offer Off, Static and On comment GIF modes in Content settings, with bounded animated WebP and GIF previews.
 - Animate mini-player expansion and minimization by swipe or tap, and hide Close on minimizable videos.
 - Improve centered controls, split timestamps, extend the scrubber, and respond faster to hardware volume changes.
 - Keep video below the status bar, fix legacy dark disclosure indicators, and look up missing uploader avatars on collaborative videos.

@@ -134,9 +134,9 @@
 "Forward %ld seconds" = "Vpřed o %ld s";
 "Gestures" = "Gesta";
 "Centered playback controls" = "Ovládání přehrávání uprostřed";
-"Experimental" = "Experimentální";
-"Comment GIF previews" = "Náhledy GIFů v komentářích";
-"Comment GIFs are displayed as small still previews to reduce memory use." = "GIFy v komentářích se zobrazují jako malé statické náhledy, aby šetřily paměť.";
+"Comment GIFs" = "GIFy v komentářích";
+"Static" = "Statické";
+"On" = "Zapnuto";
 "This stream cannot play at that speed. Playback continues at 1×." = "Tento stream nelze přehrát touto rychlostí. Přehrávání pokračuje rychlostí 1×.";
 "Volume / brightness" = "Hlasitost / jas";
 "Two-finger play/pause" = "Přehrát/pozastavit dvěma prsty";
@@ -239,7 +239,7 @@
 "Device" = "Zařízení";
 "This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\". \"MP4 only\" plays the plain 360p file instead of the adaptive stream." = "Toto zařízení dekóduje H.264 do 1080p při 30 snímcích za sekundu; vyšší kvality „Automaticky“ vynechává. „Jen MP4“ přehrává prostý soubor 360p místo adaptivního streamu.";
 "Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app)." = "Přeskakuje části videí, které označila komunita SponsorBlock (sponsor.ajay.app).";
-"The language of titles and the region of the explore pages, as YouTube offers them." = "Jazyk titulků videí a oblast stránek k objevování, jak je YouTube nabízí.";
+"The language of titles and the region of the explore pages, as YouTube offers them. Static GIFs use less memory; large animations use a still preview." = "Jazyk názvů a oblast stránek k objevování, jak je YouTube nabízí. Statické GIFy šetří paměť; velké animace se zobrazí jako statický náhled.";
 "Nothing is sent to Google beyond the requests of a visitor without an account. The history stays on this device. Dislike counts come from returnyoutubedislike.com." = "Googlu se neposílá nic nad rámec požadavků návštěvníka bez účtu. Historie zůstává v tomto zařízení. Počty palců dolů pocházejí z returnyoutubedislike.com.";
 /* Google account */
 "Account" = "Účet";

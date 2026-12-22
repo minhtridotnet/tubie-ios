@@ -57,6 +57,11 @@ int main(void) { @autoreleasepool {
     NSCAssert([TBMediaSelection legacyPlaylistIsCompatible:@"#EXTM3U\n#EXTINF:6,\nsegment.ts\n" baseURL:base], @"Legacy MPEG-TS must remain available");
     NSCAssert(![TBMediaSelection legacyPlaylistIsCompatible:@"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\nsegment.m4s\n" baseURL:base], @"Reject fragmented HLS on legacy players");
     NSString *closed = @"#EXTM3U\n#EXTINF:6,\n1.ts\n#EXTINF:4.5,\n2.ts\n#EXT-X-ENDLIST\n";
+    NSString *newVersion = @"#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n#EXTINF:6,\n1.ts\n#EXT-X-ENDLIST\n";
+    NSString *legacyArchive = [TBMediaSelection legacyRecordingPlaylist:newVersion baseURL:base];
+    NSCAssert([legacyArchive rangeOfString:@"#EXT-X-VERSION:3"].location != NSNotFound && [legacyArchive rangeOfString:@"SERVER-CONTROL"].location == NSNotFound && [TBMediaSelection completedPlaylistDuration:legacyArchive] == 6, @"A complete MPEG-TS archive only needs an older compatible playlist version");
+    NSCAssert(![TBMediaSelection legacyRecordingPlaylist:@"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\npart.m4s\n#EXT-X-ENDLIST\n" baseURL:base], @"A fragmented MP4 recording cannot be downgraded by changing its HLS version");
+    NSCAssert(![TBMediaSelection legacyRecordingPlaylist:@"#EXTM3U\n#EXT-X-GAP\n#EXTINF:6,\npart.ts\n#EXT-X-ENDLIST\n" baseURL:base], @"A playlist with a missing media segment is not a complete legacy recording");
     NSCAssert(fabs([TBMediaSelection completedPlaylistDuration:closed] - 10.5) < 0.01, @"Sum completed media segment durations");
     NSCAssert([TBMediaSelection completedPlaylistDuration:@"#EXTM3U\n#EXTINF:6,\n1.ts\n"] == 0, @"A live window is not a completed recording");
     NSCAssert([TBMediaSelection completedPlaylistDuration:@"#EXTM3U\n#EXTINF:6,\n#EXT-X-ENDLIST\n"] == 0, @"An incomplete segment list is invalid");

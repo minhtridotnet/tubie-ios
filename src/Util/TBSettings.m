@@ -23,6 +23,8 @@ NSString * const TBQualityAuto = @"auto";
 
 + (void)registerDefaults
 {
+    if (![DEF objectForKey:@"commentGIFMode"] && [DEF objectForKey:@"commentGIFsEnabled"])
+        [DEF setInteger:[DEF boolForKey:@"commentGIFsEnabled"] ? TBCommentGIFStatic : TBCommentGIFOff forKey:@"commentGIFMode"];
     [DEF registerDefaults:@{
         @"darkTheme": @NO,
         @"preferredQuality": TBQualityAuto,
@@ -32,7 +34,7 @@ NSString * const TBQualityAuto = @"auto";
         @"progressiveOnly": @NO,
         @"playbackRate": @1.0f,
         @"centeredControls": @NO,
-        @"commentGIFsEnabled": @NO,
+        @"commentGIFMode": @(TBCommentGIFOff),
         @"volumeBrightnessGesture": @YES,
         @"twoFingerTapGesture": @YES,
         @"skipGesture": @YES,
@@ -94,8 +96,16 @@ NSString * const TBQualityAuto = @"auto";
 + (void)setPlaybackRate:(float)value { [DEF setFloat:MAX(0.5f, MIN(2.0f, value)) forKey:@"playbackRate"]; [self notify]; }
 + (BOOL)centeredControls { return [DEF boolForKey:@"centeredControls"]; }
 + (void)setCenteredControls:(BOOL)value { [DEF setBool:value forKey:@"centeredControls"]; [self notify]; }
-+ (BOOL)commentGIFsEnabled { return [DEF boolForKey:@"commentGIFsEnabled"]; }
-+ (void)setCommentGIFsEnabled:(BOOL)value { [DEF setBool:value forKey:@"commentGIFsEnabled"]; [self notify]; }
++ (TBCommentGIFMode)commentGIFMode
+{
+    NSInteger mode = [DEF integerForKey:@"commentGIFMode"];
+    return mode >= TBCommentGIFOff && mode <= TBCommentGIFOn ? (TBCommentGIFMode)mode : TBCommentGIFOff;
+}
++ (void)setCommentGIFMode:(TBCommentGIFMode)value
+{
+    [DEF setInteger:value >= TBCommentGIFOff && value <= TBCommentGIFOn ? value : TBCommentGIFOff forKey:@"commentGIFMode"];
+    [self notify];
+}
 
 #pragma mark - Gestures
 

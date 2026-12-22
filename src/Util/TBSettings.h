@@ -2,6 +2,7 @@
 
 // Quality preference values (also what the quality menu of the player stores)
 extern NSString * const TBQualityAuto;      // the player switches between what the device can decode
+typedef NS_ENUM(NSInteger, TBCommentGIFMode) { TBCommentGIFOff, TBCommentGIFStatic, TBCommentGIFOn };
 // ...and "1080", "720", "480", "360", "240", "144": the highest rendition that is not above this height
 
 // User preferences, kept in NSUserDefaults. Setters post TBSettingsDidChangeNotification.
@@ -29,8 +30,8 @@ extern NSString * const TBQualityAuto;      // the player switches between what 
 + (void)setPlaybackRate:(float)value;
 + (BOOL)centeredControls;
 + (void)setCenteredControls:(BOOL)value;
-+ (BOOL)commentGIFsEnabled;
-+ (void)setCommentGIFsEnabled:(BOOL)value;
++ (TBCommentGIFMode)commentGIFMode;
++ (void)setCommentGIFMode:(TBCommentGIFMode)value;
 
 // Watch screen gestures
 + (BOOL)volumeBrightnessGesture;

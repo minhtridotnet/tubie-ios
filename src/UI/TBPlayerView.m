@@ -35,7 +35,6 @@ static void *TBVolumeContext = &TBVolumeContext;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UISlider *slider;
 @property (nonatomic, strong) UILabel *timeLabel;
-@property (nonatomic, strong) UILabel *elapsedLabel;
 @property (nonatomic, strong) UIButton *chatButton;
 @property (nonatomic, strong) UIButton *fullscreenButton;
 @property (nonatomic, strong) UILabel *adLabel;
@@ -172,12 +171,6 @@ static void *TBVolumeContext = &TBVolumeContext;
         _timeLabel.font = [UIFont boldSystemFontOfSize:11];
         _timeLabel.textAlignment = UITextAlignmentRight;
         [_controls addSubview:_timeLabel];
-        _elapsedLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _elapsedLabel.backgroundColor = [UIColor clearColor];
-        _elapsedLabel.textColor = [UIColor whiteColor];
-        _elapsedLabel.font = _timeLabel.font;
-        _elapsedLabel.hidden = YES;
-        [_controls addSubview:_elapsedLabel];
         _chatButton = [self iconButtonWithImage:[t chatIconOn:YES] action:@selector(chatTapped)];
         _chatButton.accessibilityLabel = L(@"Chat");
         _fullscreenButton = [self iconButtonWithImage:[t fullscreenIconEnter:YES] action:@selector(fullscreenTapped)];
@@ -409,7 +402,6 @@ static void *TBVolumeContext = &TBVolumeContext;
     self.liveButton.hidden = !self.isLive;
     self.slider.hidden = self.isLive;
     self.timeLabel.hidden = self.isLive;
-    self.elapsedLabel.hidden = self.isLive || ![self usesCenteredControls];
     self.backButton.hidden = self.isLive;
     self.forwardButton.hidden = self.isLive;
     self.chatButton.hidden = self.chatButtonHidden;
@@ -453,10 +445,8 @@ static void *TBVolumeContext = &TBVolumeContext;
 {
     NSString *elapsed = [TBUtils formatDuration:self.position];
     NSString *total = [TBUtils formatDuration:self.duration];
-    BOOL centered = [self usesCenteredControls];
-    self.elapsedLabel.hidden = self.isLive || !centered;
-    self.elapsedLabel.text = elapsed;
-    self.timeLabel.text = centered ? total : [NSString stringWithFormat:@"%@ / %@", elapsed, total];
+    self.timeLabel.textAlignment = [self usesCenteredControls] ? UITextAlignmentLeft : UITextAlignmentRight;
+    self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", elapsed, total];
 }
 
 #pragma mark - Controls visibility
@@ -927,6 +917,8 @@ static void *TBVolumeContext = &TBVolumeContext;
     CGFloat textW = MAX(0, textEnd - 8 - textX);
     self.titleLabel.frame = CGRectMake(textX, top + 4, textW, 20);
     self.subtitleButton.frame = CGRectMake(textX, top + 24, textW, 16);
+    self.titleLabel.hidden = !self.fullscreen;
+    self.subtitleButton.hidden = !self.fullscreen;
 
     // bottom bar
     CGFloat y = [self bottomBarTop];
@@ -963,16 +955,13 @@ static void *TBVolumeContext = &TBVolumeContext;
         button.imageView.clipsToBounds = NO;
     }
     CGFloat rightX = b.size.width - right - 4;
-    if (centered && !self.isLive) {
-        CGFloat labelWidth = narrow ? 70 : 96;
-        self.elapsedLabel.frame = CGRectMake(left + 8, y + 10, labelWidth, 20);
-        self.timeLabel.frame = CGRectMake(rightX - labelWidth, y + 10, labelWidth - 4, 20);
-        rightX -= labelWidth + 4;
-    }
-    self.fullscreenButton.frame = CGRectMake(rightX - 40, y + 2, 40, 40);
+    BOOL centeredVideo = centered && !self.isLive;
+    CGFloat buttonY = centeredVideo ? y + 8 : y + 2;
+    CGFloat buttonH = centeredVideo ? 36 : 40;
+    self.fullscreenButton.frame = CGRectMake(rightX - 40, buttonY, 40, buttonH);
     rightX -= 44;
     if (!self.chatButton.hidden) {
-        self.chatButton.frame = CGRectMake(rightX - 40, y + 2, 40, 40);
+        self.chatButton.frame = CGRectMake(rightX - 40, buttonY, 40, buttonH);
         rightX -= 44;
     }
     if (self.isLive) {
@@ -980,7 +969,8 @@ static void *TBVolumeContext = &TBVolumeContext;
         x += 50;
         self.statusLabel.frame = CGRectMake(x, y + 13, MAX(0, rightX - x - 4), 18);
     } else if (centered) {
-        self.slider.frame = CGRectMake(left + 8, y + 37, MAX(0, b.size.width - left - right - 16), 29);
+        self.timeLabel.frame = CGRectMake(left + 8, y + 17, MAX(0, rightX - left - 12), 20);
+        self.slider.frame = CGRectMake(left + 8, y + 44, MAX(0, b.size.width - left - right - 16), 22);
         self.statusLabel.frame = CGRectZero;
     } else {
         CGFloat timeW = narrow ? 80 : 110;

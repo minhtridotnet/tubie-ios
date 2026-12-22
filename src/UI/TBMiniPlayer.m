@@ -65,6 +65,8 @@
 @property (nonatomic) NSInteger ticks;
 @property (nonatomic) BOOL expanding;
 @property (nonatomic) BOOL expansionDragging;
+@property (nonatomic) BOOL closing;
+@property (nonatomic) BOOL closeDragging;
 @property (nonatomic) CGRect expansionStartFrame;
 @end
 
@@ -210,10 +212,12 @@
     self.session = session;
     self.expanding = NO;
     self.expansionDragging = NO;
+    self.closing = self.closeDragging = NO;
     [self buildIfNeeded];
     self.titleLabel.text = session.video.title ?: @"";
     self.window.hidden = NO;
     self.bar.alpha = 1;
+    self.bar.transform = CGAffineTransformIdentity;
     TBModernStatusBarChanged(self.window.rootViewController);
     if (self.window.isKeyWindow) [[UIApplication sharedApplication].delegate.window makeKeyWindow];
     [self layoutForOrientation];
@@ -241,7 +245,9 @@
     self.session = nil;
     self.expanding = NO;
     self.expansionDragging = NO;
+    self.closing = self.closeDragging = NO;
     self.bar.alpha = 1;
+    self.bar.transform = CGAffineTransformIdentity;
     self.bar.clipsToBounds = YES;
     self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1;
     _active = NO;
@@ -267,7 +273,10 @@
     self.session = nil;
     self.expanding = NO;
     self.expansionDragging = NO;
+    self.closing = self.closeDragging = NO;
     self.bar.alpha = 1;
+    [self.bar.layer removeAllAnimations];
+    self.bar.transform = CGAffineTransformIdentity;
     self.bar.clipsToBounds = YES;
     self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1;
     _active = NO;
@@ -278,12 +287,18 @@
 - (void)playPauseTapped
 {
     AVPlayer *p = self.session.player;
-    if (!p || self.expanding || self.expansionDragging) return;
+    if (!p || self.expanding || self.expansionDragging || self.closing || self.closeDragging) return;
     if (self.session.wantsToPlay) { self.session.wantsToPlay = NO; [p pause]; }
     else {
         if (self.session.ended) {
+            if (p.currentItem.status == AVPlayerItemStatusFailed || [TBMediaProxy shared].generation != self.session.proxyGeneration) {
+                [self expandTapped];
+                return;
+            }
             self.session.ended = NO;
-            [p seekToTime:kCMTimeZero];
+            self.session.position = 0;
+            self.session.pendingSeek = -1;
+            [p seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
         }
         self.session.wantsToPlay = YES;
         [self.session play];
@@ -291,11 +306,45 @@
     [self updatePlayPauseIcon];
 }
 
-- (void)closeTapped { if (!self.expanding && !self.expansionDragging) [self dismiss]; }
+- (void)closeTapped
+{
+    if (!self.session || self.expanding || self.expansionDragging || self.closing) return;
+    TBPlaybackSession *session = self.session;
+    self.closeDragging = NO;
+    self.closing = YES;
+    [self savePosition];
+    session.wantsToPlay = NO;
+    [session.player pause];
+    CGFloat distance = self.container.bounds.size.height - CGRectGetMinY(self.bar.frame) + 4;
+    // The frame may already be translated by a drag. Complete the slide in container coordinates.
+    CGFloat offset = self.bar.transform.ty;
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.bar.transform = CGAffineTransformMakeTranslation(0, offset + MAX(0, distance));
+        self.bar.alpha = 0;
+    } completion:^(BOOL finished) {
+        if (self.session == session && self.closing) [self dismiss];
+    }];
+}
+
+- (void)cancelCloseDrag
+{
+    TBPlaybackSession *session = self.session;
+    self.closeDragging = NO;
+    self.closing = YES;
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.bar.transform = CGAffineTransformIdentity;
+        self.bar.alpha = 1;
+    } completion:^(BOOL finished) {
+        if (self.session == session) {
+            self.closing = NO;
+            [self layoutForOrientation];
+        }
+    }];
+}
 
 - (void)expandTapped
 {
-    if (!self.session || self.expanding || self.expansionDragging || !self.onExpand) return;
+    if (!self.session || self.expanding || self.expansionDragging || self.closing || self.closeDragging || !self.onExpand) return;
     TBPlaybackSession *s = self.session;
     double position = CMTimeGetSeconds(s.player.currentTime);
     if (isfinite(position) && s.pendingSeek < 0 && s.player.currentItem.status != AVPlayerItemStatusFailed) s.position = position;
@@ -357,7 +406,7 @@
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch
 {
-    if (self.expanding || !self.session) return NO;
+    if (self.expanding || self.closing || !self.session) return NO;
     for (UIView *v = touch.view; v && v != self.bar; v = v.superview) if ([v isKindOfClass:[UIControl class]]) return NO;
     return YES;
 }
@@ -365,12 +414,24 @@
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture
 {
     CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:self.container];
-    return velocity.y < 0 && -velocity.y > fabs(velocity.x);
+    return fabs(velocity.y) > fabs(velocity.x);
 }
 
 - (void)expandDragged:(UIPanGestureRecognizer *)gesture
 {
-    if (!self.session || self.expanding) return;
+    if (!self.session || self.expanding || self.closing) return;
+    if (gesture.state == UIGestureRecognizerStateBegan && [gesture velocityInView:self.container].y > 0) self.closeDragging = YES;
+    if (self.closeDragging) {
+        CGFloat down = MAX(0, [gesture translationInView:self.container].y);
+        if (gesture.state == UIGestureRecognizerStateChanged) {
+            self.bar.transform = CGAffineTransformMakeTranslation(0, down);
+        } else if (gesture.state == UIGestureRecognizerStateEnded) {
+            CGFloat velocity = [gesture velocityInView:self.container].y;
+            if (down >= 36 || (down >= 12 && velocity > 500)) [self closeTapped];
+            else [self cancelCloseDrag];
+        } else if (gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) [self cancelCloseDrag];
+        return;
+    }
     CGFloat distance = MAX(0, -[gesture translationInView:self.container].y);
     if (gesture.state == UIGestureRecognizerStateBegan) {
         self.expansionDragging = YES;
@@ -401,8 +462,10 @@
 - (void)updatePlayPauseIcon
 {
     BOOL playing = self.session.wantsToPlay;
-    [self.playButton setImage:playing ? [[TBTheme shared] pauseIcon] : [[TBTheme shared] playIcon] forState:UIControlStateNormal];
-    self.playButton.accessibilityLabel = playing ? L(@"Pause") : L(@"Play");
+    TBTheme *theme = [TBTheme shared];
+    BOOL replay = self.session.ended;
+    [self.playButton setImage:replay ? [theme replayIcon] : (playing ? [theme pauseIcon] : [theme playIcon]) forState:UIControlStateNormal];
+    self.playButton.accessibilityLabel = replay ? L(@"Replay") : (playing ? L(@"Pause") : L(@"Play"));
 }
 
 #pragma mark - Timer
@@ -471,7 +534,8 @@
 - (void)orientationChanged
 {
     if (self.expansionDragging) [self cancelExpansion];
-    else if (!self.expanding) [self layoutForOrientation];
+    else if (self.closeDragging) [self cancelCloseDrag];
+    else if (!self.expanding && !self.closing) [self layoutForOrientation];
 }
 
 - (void)itemEnded:(NSNotification *)note
@@ -480,7 +544,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{ [self itemEnded:note]; });
         return;
     }
-    if (note.object != self.session.player.currentItem) return;
+    if (note.object != self.session.player.currentItem || self.session.ended) return;
     NSString *videoId = self.session.video.videoId;
     if (videoId.length) {
         [TBSettings setResumePosition:0 forVideo:videoId];
@@ -492,8 +556,10 @@
     }
     self.session.ended = YES;
     self.session.wantsToPlay = NO;
-    if (self.expanding || self.expansionDragging) [self updatePlayPauseIcon];
-    else [self dismiss];
+    self.session.position = 0;
+    self.session.pendingSeek = -1;
+    [self.session.player pause];
+    [self updatePlayPauseIcon];
 }
 
 - (void)didBackground

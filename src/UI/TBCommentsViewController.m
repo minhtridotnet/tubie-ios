@@ -81,6 +81,13 @@
     [super viewWillAppear:animated];
     [[TBTheme shared] applyToNavigationBar:self.navigationController.navigationBar];
     if (!self.loadedOnce && !self.loading) [self load];
+    for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:YES];
+}
+
+- (void)viewWillDisappear:(BOOL)animated
+{
+    [super viewWillDisappear:animated];
+    for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:NO];
 }
 
 - (void)viewDidLayoutSubviews
@@ -217,7 +224,13 @@
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
 {
+    if ([cell isKindOfClass:[TBCommentCell class]]) [(TBCommentCell *)cell setMediaPreviewVisible:YES];
     if (self.nextToken.length && !self.loading && indexPath.row >= (NSInteger)self.comments.count - 5) [self loadMore];
+}
+
+- (void)tableView:(UITableView *)tableView didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    if ([cell isKindOfClass:[TBCommentCell class]]) [(TBCommentCell *)cell setMediaPreviewVisible:NO];
 }
 
 @end

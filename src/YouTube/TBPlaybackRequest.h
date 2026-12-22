@@ -25,4 +25,5 @@
 + (NSError *)recordingErrorProcessing:(BOOL)processing;
 + (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats;
 + (NSArray *)remuxVariantsForInfo:(TBPlayerInfo *)info;
++ (TBHTTPTask *)prepareRecordingVariants:(NSArray *)variants audio:(TBDashFormat *)audio completion:(void (^)(NSArray *variants, NSError *error))completion;
 @end

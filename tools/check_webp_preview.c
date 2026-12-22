@@ -32,6 +32,15 @@ static void checkFirstFrame(const uint8_t *bytes, size_t size)
     free(preview);
 }
 
+static int checkAnimationFrame(const uint8_t *pixels, int w, int h, void *context)
+{
+    int *count = context;
+    assert(w == 128 && h == 64);
+    assert(pixels[0] == (*count == 0 ? 255 : 0) && pixels[2] == (*count == 0 ? 0 : 255) && pixels[3] == 255);
+    (*count)++;
+    return 1;
+}
+
 int main(void)
 {
     WebPMux *mux = WebPMuxNew();
@@ -43,6 +52,12 @@ int main(void)
     WebPData encoded = {0};
     assert(WebPMuxAssemble(mux, &encoded) == WEBP_MUX_OK);
     checkFirstFrame(encoded.bytes, encoded.size);
+    int frames = 0, duration = 0;
+    assert(TBWebPAnimation(encoded.bytes, encoded.size, 512, 128, 32, 2 * 1024 * 1024, checkAnimationFrame, &frames, &duration) == 2);
+    assert(frames == 2 && duration == 200);
+    assert(!TBWebPAnimation(encoded.bytes, encoded.size - 8, 512, 128, 32, 2 * 1024 * 1024, checkAnimationFrame, &frames, &duration));
+    assert(!TBWebPAnimation(encoded.bytes, encoded.size, 128, 128, 32, 2 * 1024 * 1024, checkAnimationFrame, &frames, &duration));
+    assert(!TBWebPAnimation(encoded.bytes, encoded.size, 512, 128, 32, 1024, checkAnimationFrame, &frames, &duration));
     // A range response can end inside a later frame. The first complete frame is still usable.
     checkFirstFrame(encoded.bytes, encoded.size - 8);
     int w = 0, h = 0;
@@ -54,6 +69,6 @@ int main(void)
     size_t size = WebPEncodeLosslessRGBA(oversized, 1025, 1, 1025 * 4, &large);
     assert(size && !TBWebPPreview(large, size, &w, &h));
     WebPFree(large);
-    puts("Bounded animated WebP first-frame checks passed");
+    puts("Bounded WebP static and animated preview checks passed");
     return 0;
 }

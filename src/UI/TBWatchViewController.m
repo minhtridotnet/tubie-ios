@@ -242,6 +242,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL descriptionExpanded;
 @property (nonatomic) double pendingSeek;
 @property (nonatomic) NSInteger automaticReloads;
+@property (nonatomic) NSInteger archiveRenditionRetries;
 @property (nonatomic, strong) NSMutableSet *failedSelections;
 @property (nonatomic) NSTimeInterval lastProgressTime;
 @property (nonatomic) double lastPosition;
@@ -718,6 +719,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         if (error) { [s failWithError:error]; return; }
         s.waitingForRecording = NO;
         s.source = source;
+        s.archiveRenditionRetries = 0;
         if (source.info.liveBroadcastEnded) s.previouslyLiveRecording = YES;
         BOOL wasLive = s.video.isLive;
         TBPlayerInfo *info = source.info;
@@ -1274,11 +1276,31 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         if ([self rateNeedsMP4:self.playbackRate]) [self showSpeedUnavailable];
         return;
     }
-    if (self.automaticReloads < TBMaxAutomaticReloads) {
+    BOOL archive = self.source.info.liveBroadcastEnded || self.previouslyLiveRecording;
+    BOOL excludeFamily = YES;
+    if (archive && self.source.selectedVariant && self.source.variants.count) {
+        if (!self.failedSelections) self.failedSelections = [NSMutableSet set];
+        TBVariant *failed = self.source.selectedVariant;
+        NSString *key = TBRecordingVariantKey(self.source.selectionKey, failed);
+        if (key.length) [self.failedSelections addObject:key];
+        NSMutableArray *alternatives = [self.source.variants mutableCopy];
+        [alternatives removeObjectIdenticalTo:failed];
+        self.source.variants = alternatives;
+        excludeFamily = !alternatives.count;
+        if (alternatives.count && self.archiveRenditionRetries < 2) {
+            self.archiveRenditionRetries++;
+            double position = self.pendingSeek >= 0 ? self.pendingSeek : CMTimeGetSeconds(self.player.currentTime);
+            self.pendingSeek = isfinite(position) && position >= 0 ? position : 0;
+            TBLog(@"Recording %@: rendition %@ failed, trying another in %@", self.video.videoId, failed.title, self.source.selectionKey);
+            [self playSource];
+            return;
+        }
+    }
+    if (self.automaticReloads < (archive ? 5 : TBMaxAutomaticReloads)) {
         if (!self.failedSelections) self.failedSelections = [NSMutableSet set];
         BOOL live = self.source.isLive || self.video.isLive;
         // An interrupted live stream may only need a fresh manifest. After that, try a different source.
-        if (self.source.selectionKey.length && (!live || self.automaticReloads > 0)) {
+        if (excludeFamily && self.source.selectionKey.length && (!live || self.automaticReloads > 0)) {
             [self.failedSelections addObject:self.source.selectionKey];
         }
         self.automaticReloads++;
@@ -2045,6 +2067,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (buttonIndex == actionSheet.cancelButtonIndex || buttonIndex < 0) return;
     if (kind == 1) {
         if (!self.source.hasHLS) return;
+        if ((NSUInteger)buttonIndex > self.source.variants.count) return;
         NSString *quality = buttonIndex == 0 ? TBQualityAuto : [self.source.variants[(NSUInteger)(buttonIndex - 1)] qualityKey];
         if ([quality isEqualToString:self.quality] && !self.speedMP4) return;
         self.quality = quality;

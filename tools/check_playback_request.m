@@ -91,9 +91,19 @@ static void Reset(void)
 + (NSArray *)remuxVariantsForInfo:(TBPlayerInfo *)info
 {
     if (!info.dashAudio || !info.dashVideo.count) return @[];
-    TBVariant *variant = [[TBVariant alloc] init];
-    variant.dash = info.dashVideo.firstObject;
-    return @[variant];
+    NSMutableArray *variants = [NSMutableArray array];
+    for (TBDashFormat *format in info.dashVideo) {
+        TBVariant *variant = [[TBVariant alloc] init];
+        variant.dash = format;
+        [variants addObject:variant];
+    }
+    return variants;
+}
++ (TBHTTPTask *)prepareRecordingVariants:(NSArray *)variants audio:(TBDashFormat *)audio completion:(void (^)(NSArray *, NSError *))completion
+{
+    NSMutableArray *ready = [NSMutableArray array];
+    for (TBVariant *variant in variants) if (![variant.dash.url hasSuffix:@"bad-video"]) [ready addObject:variant];
+    return TBFixtureEnqueue(@"DASH preflight", ^{ completion(ready, ready.count ? nil : [TBPlayback recordingErrorProcessing:NO]); });
 }
 + (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats { return NO; }
 + (NSError *)errorForInfo:(TBPlayerInfo *)info { return [NSError errorWithDomain:@"fixture" code:1 userInfo:nil]; }
@@ -268,7 +278,50 @@ int main(void)
                       @"A long recording may use indexed adaptive MP4 as a final fallback, with full-duration validation");
         }];
         while (pending.count) Deliver();
-        NSCAssert(completions == 1 && issued.count == 5, @"Try the other archive clients before long adaptive playback");
+        NSCAssert(completions == 1 && issued.count == 6, @"Preflight adaptive playback after checking the other archive clients");
+
+        Reset();
+        TBPlayerInfo *badArchive = IndexedRecording(), *goodArchive = IndexedRecording();
+        ((TBDashFormat *)badArchive.dashVideo.firstObject).url = @"https://media.example/bad-video";
+        playerInfos[clients[0]] = badArchive;
+        playerInfos[clients[1]] = goodArchive;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && source.info == goodArchive, @"An unplayable first fragment must fall through to another archive candidate");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 7, @"The archive preflights are bounded and sequential");
+
+        Reset();
+        playerInfos[clients[0]] = IndexedRecording();
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) { completions++; }];
+        while (issued.count < 6 && pending.count) Deliver();
+        NSCAssert([issued.lastObject[@"label"] isEqual:@"DASH preflight"], @"The cancellable request reaches archive validation");
+        [outer cancel];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 0 && issued.count == 6, @"A late preflight result cannot restart a cancelled recording");
+
+        Reset();
+        TBPlayerInfo *twoRenditions = IndexedRecording();
+        TBDashFormat *high = twoRenditions.dashVideo.firstObject;
+        high.itag = 137;
+        TBDashFormat *low = IndexedRecording().dashVideo.firstObject;
+        low.itag = 136;
+        low.indexStart = low.indexEnd = 0;
+        twoRenditions.dashVideo = @[high, low];
+        playerInfos[clients[0]] = twoRenditions;
+        NSString *sourceKey = [NSString stringWithFormat:@"client:%ld:dash", (long)[clients[0] integerValue]];
+        TBVariant *failedVariant = [[TBVariant alloc] init]; failedVariant.dash = high;
+        NSString *failedQuality = TBRecordingVariantKey(sourceKey, failedVariant);
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:NO excluding:[NSSet setWithObject:failedQuality] recordingOnly:YES completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && source.variants.count == 1 && [(TBVariant *)source.variants.firstObject dash].itag == 136, @"Reject only the failed rendition and probe an archive with missing index metadata");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1, @"An alternate rendition remains usable");
 
         Reset();
         TBPlayerInfo *incomplete = IndexedRecording();

@@ -57,6 +57,7 @@
 + (NSString *)reuseIdentifier;
 + (CGFloat)heightForComment:(id)comment width:(CGFloat)width;
 - (void)configureWithComment:(id)comment;
+- (void)setMediaPreviewVisible:(BOOL)visible;
 // A link in the text was tapped; the view is the text, as the anchor for a sheet
 @property (nonatomic, copy) void (^onLink)(NSString *url, UIView *anchor);
 @end

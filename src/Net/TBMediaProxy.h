@@ -33,6 +33,8 @@
 // A media playlist for one of YouTube's adaptive MP4 files: its fragments come out as MPEG-TS segments (pictures)
 // or packed AAC segments (sound), converted here as the player asks for them (see TBRemux)
 - (NSString *)proxyURLForDashFormat:(TBDashFormat *)format;
+// Run on a worker queue before selecting a completed recording. Reuses the registered index and caches the first segment.
+- (BOOL)prepareRecordingDashFormat:(TBDashFormat *)format error:(NSString **)error;
 
 // The media playlist served last carried a stitched-in advertisement (the player shows a note)
 @property (atomic, readonly) BOOL adBreakActive;

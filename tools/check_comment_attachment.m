@@ -14,6 +14,7 @@ int main(void)
         NSCAssert([media[@"name"] isEqual:@"Happy dog"], @"Keep the attachment's accessible name");
         NSCAssert([media[@"url"] isEqual:@"https://media.example/small.jpg?signature=example"], @"Prefer a small still source and preserve its signed query");
         NSCAssert([media[@"urls"] count] == 3 && [media[@"urls"][1] isEqual:@"https://media.example/motion.gif"], @"Try an alternative animated source if the still fails");
+        NSCAssert([media[@"animatedURLs"] isEqual:@[@"https://media.example/motion.gif"]], @"Animation mode can prioritize the motion source");
         NSString *signedWebP = @"https://i.ytimg.com/c_exp/comment/fixture_webp_animated_original_aspect_ratio.webp?sqp=test&rs=signature";
         NSDictionary *webp = @{@"imageAttachmentViewModel": @{@"animatedImage": @{@"sources": @[@{@"url": signedWebP}]}}};
         NSCAssert([TBCommentAttachmentMetadata(webp)[@"url"] isEqual:signedWebP], @"Preserve signed animated WebP URLs exactly");

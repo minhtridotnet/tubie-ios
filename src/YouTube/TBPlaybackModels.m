@@ -6,6 +6,14 @@ static BOOL TBPlaybackFlag(id value)
     return ([value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]]) && [value boolValue];
 }
 
+NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant)
+{
+    if (!sourceKey.length || !variant) return nil;
+    if (variant.dash.itag > 0) return [sourceKey stringByAppendingFormat:@":itag:%ld", (long)variant.dash.itag];
+    return [sourceKey stringByAppendingFormat:@":%ldx%ld:%.2f:%@:%@", (long)variant.width, (long)variant.height,
+            variant.frameRate, variant.codecs ?: @"", variant.audioGroup ?: @""];
+}
+
 @implementation TBDashFormat
 @end
 @implementation TBAudioRendition

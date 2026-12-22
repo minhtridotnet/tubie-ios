@@ -569,6 +569,9 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, strong) id mediaToken;
 @property (nonatomic) BOOL hasMediaAttachment;
 @property (nonatomic) NSUInteger mediaGeneration;
+@property (nonatomic, copy) NSArray *previewURLs;
+@property (nonatomic) TBCommentGIFMode mediaMode;
+@property (nonatomic) BOOL mediaActive;
 @end
 
 @implementation TBCommentCell
@@ -579,10 +582,14 @@ static const CGFloat kRowThumbWidth = 136;
 
 + (NSArray *)previewURLsForComment:(id)comment
 {
-    if (![TBSettings commentGIFsEnabled] || ![[comment valueForKey:@"hasMediaAttachment"] boolValue]) return @[];
+    if ([TBSettings commentGIFMode] == TBCommentGIFOff || ![[comment valueForKey:@"hasMediaAttachment"] boolValue]) return @[];
     NSArray *urls = [comment valueForKey:@"mediaPreviewURLs"];
     NSString *url = [comment valueForKey:@"mediaURL"];
-    return urls.count ? urls : (url.length ? @[url] : @[]);
+    if (!urls.count) urls = url.length ? @[url] : @[];
+    if ([TBSettings commentGIFMode] != TBCommentGIFOn) return urls;
+    NSMutableArray *animated = [NSMutableArray arrayWithArray:[comment valueForKey:@"mediaAnimatedURLs"] ?: @[]];
+    for (NSString *candidate in urls) if (![animated containsObject:candidate]) [animated addObject:candidate];
+    return animated;
 }
 
 + (NSString *)mediaNameForComment:(id)comment
@@ -649,6 +656,7 @@ static const CGFloat kRowThumbWidth = 136;
         _mediaPlaceholder.numberOfLines = 2;
         _mediaPlaceholder.hidden = YES;
         [self.contentView addSubview:_mediaPlaceholder];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mediaMemoryWarning) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
         _footerLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _footerLabel.backgroundColor = [UIColor clearColor];
         _footerLabel.font = [UIFont systemFontOfSize:11];
@@ -659,35 +667,64 @@ static const CGFloat kRowThumbWidth = 136;
 
 - (void)dealloc
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_mediaToken) [[TBImageLoader shared] cancelToken:_mediaToken];
 }
 
 - (void)clearMediaPreview
 {
-    self.mediaGeneration++;
-    if (self.mediaToken) [[TBImageLoader shared] cancelToken:self.mediaToken];
-    self.mediaToken = nil;
+    [self setMediaPreviewVisible:NO];
+    self.previewURLs = nil;
     self.hasMediaAttachment = NO;
     self.mediaPreview.image = nil;
     self.mediaPreview.hidden = YES;
     self.mediaPlaceholder.hidden = YES;
 }
 
+- (void)setMediaPreviewVisible:(BOOL)visible
+{
+    if (!visible) {
+        self.mediaActive = NO;
+        self.mediaGeneration++;
+        if (self.mediaToken) [[TBImageLoader shared] cancelToken:self.mediaToken];
+        self.mediaToken = nil;
+        [self.mediaPreview stopAnimating];
+        if (self.mediaPreview.image.images.count) self.mediaPreview.image = self.mediaPreview.image.images.firstObject;
+        return;
+    }
+    if (self.mediaActive || !self.window || !self.hasMediaAttachment || self.mediaMode == TBCommentGIFOff) return;
+    self.mediaActive = YES;
+    self.mediaGeneration++;
+    [self loadPreviewURLs:self.previewURLs index:0 generation:self.mediaGeneration];
+}
+
+- (void)didMoveToWindow
+{
+    [super didMoveToWindow];
+    [self setMediaPreviewVisible:self.window != nil];
+}
+
+- (void)mediaMemoryWarning { [self setMediaPreviewVisible:NO]; }
+
 - (void)loadPreviewURLs:(NSArray *)urls index:(NSUInteger)index generation:(NSUInteger)generation
 {
-    if (index >= urls.count || index >= 3 || generation != self.mediaGeneration || ![TBSettings commentGIFsEnabled]) return;
+    if (index >= urls.count || index >= 3 || generation != self.mediaGeneration || !self.mediaActive || [TBSettings commentGIFMode] != self.mediaMode) return;
     __weak TBCommentCell *weakSelf = self;
     __block BOOL answered = NO;
-    id token = [[TBImageLoader shared] loadStillPreview:urls[index] completion:^(UIImage *image) {
+    void (^completion)(UIImage *) = ^(UIImage *image) {
         answered = YES;
         TBCommentCell *cell = weakSelf;
-        if (!cell || generation != cell.mediaGeneration || ![TBSettings commentGIFsEnabled]) return;
+        if (!cell || generation != cell.mediaGeneration || !cell.mediaActive || [TBSettings commentGIFMode] != cell.mediaMode) return;
         cell.mediaToken = nil;
         if (image) {
-            cell.mediaPreview.image = image;
-            cell.mediaPlaceholder.hidden = YES;
-        } else [cell loadPreviewURLs:urls index:index + 1 generation:generation];
-    }];
+            if (!cell.mediaPreview.image || image.images.count > 1) cell.mediaPreview.image = image;
+            cell.mediaPlaceholder.hidden = cell.mediaPreview.image != nil;
+            if (cell.mediaMode != TBCommentGIFOn || image.images.count > 1) return;
+        }
+        [cell loadPreviewURLs:urls index:index + 1 generation:generation];
+    };
+    TBImageLoader *loader = [TBImageLoader shared];
+    id token = self.mediaMode == TBCommentGIFOn ? [loader loadAnimatedPreview:urls[index] completion:completion] : [loader loadStillPreview:urls[index] completion:completion];
     if (!answered) self.mediaToken = token;
 }
 
@@ -715,13 +752,15 @@ static const CGFloat kRowThumbWidth = 136;
     self.bodyLabel.linkColor = [t linkColor];
     [self clearMediaPreview];
     self.hasMediaAttachment = [[comment valueForKey:@"hasMediaAttachment"] boolValue];
+    self.mediaMode = [TBSettings commentGIFMode];
+    self.previewURLs = [TBCommentCell previewURLsForComment:comment];
     if (self.hasMediaAttachment) {
         self.mediaPreview.hidden = NO;
         self.mediaPlaceholder.hidden = NO;
         self.mediaPlaceholder.text = [TBCommentCell mediaNameForComment:comment];
         self.mediaPlaceholder.textColor = [UIColor colorWithWhite:0.9 alpha:1];
         self.mediaPlaceholder.backgroundColor = [UIColor blackColor];
-        [self loadPreviewURLs:[TBCommentCell previewURLsForComment:comment] index:0 generation:self.mediaGeneration];
+        [self setMediaPreviewVisible:YES];
     }
     NSMutableArray *footer = [NSMutableArray array];
     NSString *likes = [comment valueForKey:@"likesText"];
