@@ -1279,7 +1279,11 @@ static NSString *TBGenerateCPN(void)
     }
     info.captionTracks = tracks;
     NSDictionary *micro = TBDict(TBDict(response[@"microformat"])[@"playerMicroformatRenderer"]);
-    if (TBBool(TBDict(micro[@"liveBroadcastDetails"])[@"isLiveNow"])) info.isLive = YES;
+    NSDictionary *broadcast = TBDict(micro[@"liveBroadcastDetails"]);
+    BOOL liveNow = TBBool(broadcast[@"isLiveNow"]);
+    info.liveBroadcastEnded = !liveNow && TBStr(broadcast[@"endTimestamp"]).length > 0;
+    if (info.liveBroadcastEnded) info.isLive = NO;
+    else if (liveNow) info.isLive = YES;
     info.publishDate = TBStr(micro[@"publishDate"]) ?: TBStr(micro[@"uploadDate"]);
     info.category = TBStr(micro[@"category"]);
     return info;

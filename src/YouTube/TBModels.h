@@ -167,6 +167,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic) long long viewCount;
 @property (nonatomic) BOOL isLive;
 @property (nonatomic) BOOL isLiveContent;
+@property (nonatomic) BOOL liveBroadcastEnded;             // explicit end timestamp in the player response
 @property (nonatomic, copy) NSString *status;               // playabilityStatus.status ("OK")
 @property (nonatomic, copy) NSString *statusReason;
 @property (nonatomic, copy) NSString *hlsManifestURL;

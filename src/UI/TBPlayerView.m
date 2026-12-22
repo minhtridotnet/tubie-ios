@@ -358,7 +358,7 @@ static const CGFloat TBBarHeight = 44;
     self.messageLabel.hidden = text.length == 0;
     self.retryButton.hidden = retry.length == 0;
     [self.retryButton setTitle:retry forState:UIControlStateNormal];
-    if (text.length) {
+    if (text.length || retry.length) {
         [self.spinner stopAnimating];
         self.controlsLocked = YES;
         [self showControls:YES animated:YES];
@@ -757,7 +757,8 @@ static const CGFloat TBBarHeight = 44;
     self.spinner.center = CGPointMake(b.size.width / 2, b.size.height / 2);
     CGFloat messageW = MIN(b.size.width - 40, 420);
     self.messageLabel.frame = CGRectMake(floor((b.size.width - messageW) / 2), b.size.height / 2 - 50, messageW, 70);
-    self.retryButton.frame = CGRectMake(floor((b.size.width - 140) / 2), b.size.height / 2 + 26, 140, 34);
+    CGFloat retryY = b.size.height / 2 + (self.messageLabel.hidden ? -17 : 26);
+    self.retryButton.frame = CGRectMake(floor((b.size.width - 140) / 2), retryY, 140, 34);
 }
 
 @end

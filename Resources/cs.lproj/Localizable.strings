@@ -90,6 +90,8 @@
 "Play all" = "Přehrát vše";
 "The local video proxy could not start." = "Lokální video proxy se nepodařilo spustit.";
 "The live stream has ended." = "Živý přenos skončil.";
+"The live stream has ended. Its recording may still be processing." = "Živý přenos skončil. Jeho záznam se možná ještě zpracovává.";
+"Replay" = "Přehrát znovu";
 "This live stream has not started yet." = "Tento živý přenos ještě nezačal.";
 
 /* Network */

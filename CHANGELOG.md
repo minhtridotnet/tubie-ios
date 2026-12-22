@@ -2,6 +2,8 @@
 
 ## 0.5.8
 
+- Show Replay when a video finishes, clear the buffering spinner, and resolve the on-demand recording of an ended live stream with a bounded retry while it is being processed.
+- Fix a macOS system header name collision in the playback request test and cover finished-broadcast fallback.
 - Prefer original audio across MP4, DASH and HLS, even when YouTube marks an automatic dub as default.
 - Filter incompatible legacy HLS containers and codecs, recover with alternative streams, and prioritize live playback on slow connections.
 - Keep playback fallback state in a request object, avoiding escaped recursive blocks on older iOS runtimes.

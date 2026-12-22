@@ -25,7 +25,7 @@ static NSDictionary *resolverReply;
 static NSInteger headStatus;
 static BOOL synchronousFirstPlayer;
 
-static TBHTTPTask *Enqueue(NSString *label, dispatch_block_t callback)
+static TBHTTPTask *TBFixtureEnqueue(NSString *label, dispatch_block_t callback)
 {
     TBHTTPTask *task = [[TBHTTPTask alloc] init];
     [issued addObject:@{ @"label": label, @"task": task }];
@@ -63,7 +63,7 @@ static void Reset(void)
         completion(info, nil);
         return task;
     }
-    return Enqueue(label, ^{ completion(info, nil); });
+    return TBFixtureEnqueue(label, ^{ completion(info, nil); });
 }
 @end
 
@@ -73,10 +73,10 @@ static void Reset(void)
     if ([method isEqualToString:@"HEAD"]) {
         NSCAssert([headers[@"User-Agent"] isEqualToString:@"fixture-agent"], @"MP4 probe keeps client User-Agent");
         NSInteger status = headStatus;
-        return Enqueue(@"HEAD", ^{ completion(status, nil, nil, nil); });
+        return TBFixtureEnqueue(@"HEAD", ^{ completion(status, nil, nil, nil); });
     }
     NSData *data = resolverReply ? [NSJSONSerialization dataWithJSONObject:resolverReply options:0 error:NULL] : nil;
-    return Enqueue(@"resolver", ^{ completion(data ? 200 : 404, data, nil, nil); });
+    return TBFixtureEnqueue(@"resolver", ^{ completion(data ? 200 : 404, data, nil, nil); });
 }
 @end
 
@@ -85,7 +85,7 @@ static void Reset(void)
 {
     BOOL success = [url hasSuffix:@"good.m3u8"];
     TBVariant *variant = [[TBVariant alloc] init];
-    return Enqueue(@"HLS", ^{ completion(success ? @[variant] : @[], @[], nil); });
+    return TBFixtureEnqueue(@"HLS", ^{ completion(success ? @[variant] : @[], @[], nil); });
 }
 + (NSArray *)remuxVariantsForInfo:(TBPlayerInfo *)info { return @[]; }
 + (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats { return NO; }
@@ -174,7 +174,7 @@ int main(void)
         playerInfos[clients[0]] = alternatives;
         NSString *failed = [NSString stringWithFormat:@"client:%ld:mp4:18:", (long)[clients[0] integerValue]];
         completions = 0;
-        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:NO excluding:[NSSet setWithObject:failed] completion:^(TBPlaybackSource *source, NSError *error) {
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:NO excluding:[NSSet setWithObject:failed] recordingOnly:NO completion:^(TBPlaybackSource *source, NSError *error) {
             completions++;
             NSCAssert(!error && [source.progressiveURL hasSuffix:@"/22"], @"A failed itag must be skipped even if the URL was regenerated");
         }];
@@ -192,6 +192,43 @@ int main(void)
         }];
         while (pending.count) Deliver();
         NSCAssert(completions == 1 && issued.count == 3, @"Try Android next and skip VOD clients/resolver for live streams");
+
+        Reset();
+        TBPlayerInfo *staleLive = Info(nil, @"https://media.example/good.m3u8");
+        staleLive.isLive = YES;
+        TBPlayerInfo *recording = Info(@"https://media.example/recording.mp4", nil);
+        recording.lengthSeconds = 3600;
+        playerInfos[clients[0]] = staleLive;
+        playerInfos[clients[1]] = recording;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:NO excluding:nil recordingOnly:YES completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && !source.isLive && [source.progressiveURL hasSuffix:@"/recording.mp4"], @"After the live stream ends, skip the old live window and resolve the recording");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 4, @"No HLS request for the stale live window");
+
+        Reset();
+        TBPlayerInfo *endedHLS = Info(nil, @"https://media.example/good.m3u8");
+        endedHLS.liveBroadcastEnded = YES;
+        playerInfos[clients[0]] = endedHLS;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:YES excluding:nil recordingOnly:NO completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && !source.isLive && source.hasHLS, @"An end timestamp overrides a stale live hint even without a duration");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1, @"Return the finished broadcast as on-demand HLS");
+
+        Reset();
+        playerInfos[clients[0]] = staleLive;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO live:NO excluding:nil recordingOnly:YES completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!source && error, @"A recording that is still processing reports failure to the bounded UI retry");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && !outer.cancelBlock, @"An unavailable recording completes and releases its request");
         NSLog(@"Playback request lifetime, fallback, and cancellation fixtures passed");
     }
     return 0;
