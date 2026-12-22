@@ -71,7 +71,10 @@
     [self.tableView.tableFooterView addSubview:self.footerSpinner];
     [self applyTheme];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyTheme) name:TBThemeDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(commentSettingsChanged) name:TBSettingsDidChangeNotification object:nil];
 }
+
+- (void)commentSettingsChanged { [self.tableView reloadData]; }
 
 - (void)viewWillAppear:(BOOL)animated
 {

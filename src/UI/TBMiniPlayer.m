@@ -49,7 +49,7 @@
 @property (nonatomic, strong) UIView *container;   // rotated by hand so the bar follows the device
 @property (nonatomic, strong) UIView *bar;
 @property (nonatomic, strong) UIView *hairline;
-@property (nonatomic, strong) TBMiniVideoView *videoHost;
+@property (nonatomic, strong) UIView *videoHost;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *closeButton;
@@ -69,7 +69,7 @@
     return mini;
 }
 
-- (AVPlayerLayer *)videoLayer { return (AVPlayerLayer *)self.videoHost.layer; }
+- (AVPlayerLayer *)videoLayer { return (AVPlayerLayer *)self.session.videoSurface.layer; }
 
 - (void)buildIfNeeded
 {
@@ -100,9 +100,8 @@
     self.hairline.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
     [self.bar addSubview:self.hairline];
 
-    self.videoHost = [[TBMiniVideoView alloc] initWithFrame:CGRectZero];
+    self.videoHost = [[UIView alloc] initWithFrame:CGRectZero];
     self.videoHost.backgroundColor = [UIColor blackColor];
-    [self videoLayer].videoGravity = AVLayerVideoGravityResizeAspect;
     self.videoHost.userInteractionEnabled = YES;
     [self.bar addSubview:self.videoHost];
 
@@ -172,6 +171,7 @@
     self.hairline.frame = CGRectMake(0, 0, W, 0.5);
     CGFloat videoW = floor(barH * 16.0 / 9.0);
     self.videoHost.frame = CGRectMake(0, 0, videoW, barH);
+    if (self.session.videoSurface.superview == self.videoHost) self.session.videoSurface.frame = self.videoHost.bounds;
     CGFloat rightX = W;
     self.closeButton.frame = CGRectMake(rightX - 46, (barH - 44) / 2, 44, 44); rightX -= 46;
     self.playButton.frame = CGRectMake(rightX - 46, (barH - 44) / 2, 44, 44); rightX -= 46;
@@ -191,7 +191,13 @@
     self.window.hidden = NO;
     if (self.window.isKeyWindow) [[UIApplication sharedApplication].delegate.window makeKeyWindow];
     [self layoutForOrientation];
-    [self videoLayer].player = session.player;
+    if (!session.videoSurface) {
+        session.videoSurface = [[TBMiniVideoView alloc] initWithFrame:self.videoHost.bounds];
+        [self videoLayer].videoGravity = AVLayerVideoGravityResizeAspect;
+    }
+    [self.videoHost addSubview:session.videoSurface];
+    session.videoSurface.frame = self.videoHost.bounds;
+    if ([self videoLayer].player != session.player) [self videoLayer].player = session.player;
     [self updatePlayPauseIcon];
     [self startTimer];
     [self observe];
@@ -204,11 +210,16 @@
     if (session != self.session) return;
     [self stopTimer];
     [self unobserve];
-    [self videoLayer].player = nil;
+    // The watch screen has already moved this same view to its own hierarchy.
     self.window.hidden = YES;
     self.session = nil;
     self.expanding = NO;
     _active = NO;
+}
+
+- (void)resumeSessionIfNeeded:(TBPlaybackSession *)session
+{
+    if (session == self.session && session.wantsToPlay && session.player.rate < 0.01f) [session play];
 }
 
 - (void)dismiss
@@ -221,6 +232,7 @@
     [self stopTimer];
     [self unobserve];
     [self videoLayer].player = nil;
+    [self.session.videoSurface removeFromSuperview];
     self.window.hidden = YES;
     self.session = nil;
     self.expanding = NO;

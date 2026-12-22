@@ -7,6 +7,7 @@
 // AVPlayer itself, so neither screen needs to recreate the item during the handoff.
 @interface TBPlaybackSession : NSObject
 @property (nonatomic, strong) AVPlayer *player;
+@property (nonatomic, strong) UIView *videoSurface;
 @property (nonatomic, strong) TBVideo *video;
 @property (nonatomic, strong) TBPlaybackSource *source;
 @property (nonatomic, strong) NSArray *queue;
@@ -39,6 +40,7 @@
 @property (nonatomic, copy) BOOL (^onExpand)(TBPlaybackSession *session);
 
 - (void)showSession:(TBPlaybackSession *)session;   // adopt a session and float the bar
+- (void)resumeSessionIfNeeded:(TBPlaybackSession *)session;
 - (void)finishExpansionOfSession:(TBPlaybackSession *)session; // hide the bar after the watch surface attaches
 - (void)dismiss;                                     // stop and clear
 

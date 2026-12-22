@@ -5,6 +5,7 @@
 #import "TBCommon.h"
 #import "TBResolver.h"
 #import "TBMediaSelection.h"
+#import "TBCommentAttachment.h"
 
 NSString * const TBSearchFilterVideos    = @"EgIQAQ%3D%3D";
 NSString * const TBSearchFilterChannels  = @"EgIQAg%3D%3D";
@@ -1083,6 +1084,7 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
         if (error) { completion(nil, nil, nil, error); return; }
         // the texts: entity payloads keyed by comment id
         NSMutableDictionary *payloads = [NSMutableDictionary dictionary];
+        NSMutableDictionary *surfaces = [NSMutableDictionary dictionary];
         NSMutableDictionary *toolbars = [NSMutableDictionary dictionary];   // toolbar state key -> state (hearted)
         for (id m in TBArr(TBDict(TBDict(response[@"frameworkUpdates"])[@"entityBatchUpdate"])[@"mutations"])) {
             NSDictionary *payload = TBDict(TBDict(m)[@"payload"]);
@@ -1095,6 +1097,12 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
             if (toolbar) {
                 NSString *key = TBStr(toolbar[@"key"]);
                 if (key) toolbars[key] = toolbar;
+            }
+            NSDictionary *surface = TBDict(payload[@"commentSurfaceEntityPayload"]);
+            if (surface) {
+                NSString *mutationKey = TBStr(TBDict(m)[@"entityKey"]), *surfaceKey = TBStr(surface[@"key"]);
+                if (mutationKey.length) surfaces[mutationKey] = surface;
+                if (surfaceKey.length) surfaces[surfaceKey] = surface;
             }
         }
         // the order: the thread renderers of the continuation items
@@ -1114,6 +1122,15 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
             NSDictionary *props = TBDict(payload[@"properties"]);
             c.text = TBText(props[@"content"]);
             c.textLinks = TBTextLinks(props[@"content"]);
+            NSString *surfaceKey = TBStr(vm[@"commentSurfaceKey"]) ?: TBStr(props[@"commentSurfaceKey"]);
+            NSDictionary *media = TBCommentAttachmentMetadata(surfaces[surfaceKey ?: @""]) ?:
+                TBCommentAttachmentMetadata(vm) ?: TBCommentAttachmentMetadata(props) ?: TBCommentAttachmentMetadata(payload);
+            if (media) {
+                c.hasMediaAttachment = YES;
+                c.mediaURL = media[@"url"];
+                if (c.mediaURL.length && [c.mediaURL rangeOfString:@"?"].location == NSNotFound) c.mediaURL = TBImageURL(c.mediaURL);
+                c.mediaName = media[@"name"];
+            }
             c.publishedText = TBStr(props[@"publishedTime"]);
             c.isReply = TBInt(props[@"replyLevel"]) > 0;
             NSDictionary *author = TBDict(payload[@"author"]);

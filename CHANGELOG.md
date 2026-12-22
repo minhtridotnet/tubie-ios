@@ -2,10 +2,14 @@
 
 ## 0.5.9
 
-- Try faster on-demand playback on iOS 5–6, verify that the stream advances at the requested speed, and search for a compatible MP4 with the original audio when needed.
-- Keep playback continuous during mini player transitions and allow touches outside the floating bar to reach the app.
+- Search for a compatible MP4 with original audio for faster playback on iOS 5–6, verify its speed, and show a warning when faster playback is unavailable.
+- Reuse the player during mini player transitions and allow touches outside the floating bar to reach the app.
+- Transfer the same video surface between the watch and mini player, and add an animated downward swipe to minimize.
+- Add an optional centered playback layout, show a replay icon on the play button, and complete playback when SponsorBlock skips the final segment.
 - Fix legacy system volume gestures and limit volume and brightness swipes to fullscreen.
+- Show the volume gesture HUD when hardware volume buttons change the system volume.
 - Add pinch/spread fullscreen controls, two-finger play/pause, and configurable gesture switches and skip duration.
+- Add experimental, opt-in comment GIF still previews with a size limit and named placeholders when disabled.
 
 ## 0.5.8
 

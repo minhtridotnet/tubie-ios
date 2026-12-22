@@ -23,6 +23,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     TBSectionContent,
     TBSectionPrivacy,
     TBSectionAdvanced,
+    TBSectionExperimental,
     TBSectionAbout,
     TBSectionCount,
 };
@@ -170,7 +171,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 {
     switch ((TBSettingsSection)section) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn] ? 2 : 3;   // (signed out: sign in, client id, client secret)
-        case TBSectionPlayback: return 5;
+        case TBSectionPlayback: return 6;
         case TBSectionGestures: return 6;
         case TBSectionSponsorBlock: return 2;
         case TBSectionCaptions: return 2;
@@ -178,6 +179,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionPrivacy: return 3;
         case TBSectionAppearance: return 1;
         case TBSectionAdvanced: return 3;
+        case TBSectionExperimental: return 1;
         case TBSectionAbout: return 5;
         default: return 0;
     }
@@ -201,6 +203,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionPrivacy: return L(@"Privacy");
         case TBSectionAppearance: return L(@"Appearance");
         case TBSectionAdvanced: return L(@"Advanced");
+        case TBSectionExperimental: return L(@"Experimental");
         case TBSectionAbout: return L(@"About");
         default: return nil;
     }
@@ -218,6 +221,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionContent: return L(@"The language of titles and the region of the explore pages, as YouTube offers them.");
         case TBSectionPrivacy: return L(@"Nothing is sent to Google beyond the requests of a visitor without an account. The history stays on this device. Dislike counts come from returnyoutubedislike.com.");
         case TBSectionAdvanced: return L(@"Turn certificate verification off only if the device clock is wrong or the certificate bundle is outdated.");
+        case TBSectionExperimental: return L(@"Comment GIFs are displayed as small still previews to reduce memory use.");
         default: return nil;
     }
 }
@@ -280,11 +284,20 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.textLabel.text = L(@"Keep screen on");
                 cell.accessoryView = [self switchOn:[TBSettings keepScreenOn] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            } else {
+            } else if (row == 4) {
                 cell.textLabel.text = L(@"MP4 only (360p)");
                 cell.accessoryView = [self switchOn:[TBSettings progressiveOnly] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            } else {
+                cell.textLabel.text = L(@"Centered playback controls");
+                cell.accessoryView = [self switchOn:[TBSettings centeredControls] tag:tag];
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
+            break;
+        case TBSectionExperimental:
+            cell.textLabel.text = L(@"Comment GIF previews");
+            cell.accessoryView = [self switchOn:[TBSettings commentGIFsEnabled] tag:tag];
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
             break;
         case TBSectionGestures: {
             NSArray *titles = @[L(@"Volume / brightness"), L(@"Two-finger play/pause"), L(@"Double-tap skip"),
@@ -458,6 +471,8 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     else if (sec == TBSectionPlayback && row == 2) [TBSettings setBackgroundAudio:sw.on];
     else if (sec == TBSectionPlayback && row == 3) [TBSettings setKeepScreenOn:sw.on];
     else if (sec == TBSectionPlayback && row == 4) [TBSettings setProgressiveOnly:sw.on];
+    else if (sec == TBSectionPlayback && row == 5) [TBSettings setCenteredControls:sw.on];
+    else if (sec == TBSectionExperimental && row == 0) [TBSettings setCommentGIFsEnabled:sw.on];
     else if (sec == TBSectionGestures && row == 0) [TBSettings setVolumeBrightnessGesture:sw.on];
     else if (sec == TBSectionGestures && row == 1) [TBSettings setTwoFingerTapGesture:sw.on];
     else if (sec == TBSectionGestures && row == 2) [TBSettings setSkipGesture:sw.on];

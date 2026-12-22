@@ -132,6 +132,11 @@
 "Back %ld seconds" = "Zpět o %ld s";
 "Forward %ld seconds" = "Vpřed o %ld s";
 "Gestures" = "Gesta";
+"Centered playback controls" = "Ovládání přehrávání uprostřed";
+"Experimental" = "Experimentální";
+"Comment GIF previews" = "Náhledy GIFů v komentářích";
+"Comment GIFs are displayed as small still previews to reduce memory use." = "GIFy v komentářích se zobrazují jako malé statické náhledy, aby šetřily paměť.";
+"This stream cannot play at that speed. Playback continues at 1×." = "Tento stream nelze přehrát touto rychlostí. Přehrávání pokračuje rychlostí 1×.";
 "Volume / brightness" = "Hlasitost / jas";
 "Two-finger play/pause" = "Přehrát/pozastavit dvěma prsty";
 "Double-tap skip" = "Přeskočit dvojitým klepnutím";

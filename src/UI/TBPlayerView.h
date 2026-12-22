@@ -19,6 +19,7 @@
 // A finger held on the picture plays at 2x until it lets go (YES), then the chosen speed again (NO). Returns whether
 // the hold took effect (a paused or still loading video ignores it), so the "2x" note shows only when it did.
 - (BOOL)playerView:(TBPlayerView *)view holdsFastForward:(BOOL)holding;
+- (void)playerView:(TBPlayerView *)view minimizeDrag:(UIPanGestureRecognizer *)gesture;
 @end
 
 // The video (AVPlayerLayer) with the controls drawn over it: a top bar with the title and the quality, a bottom bar
@@ -29,9 +30,13 @@
 @property (nonatomic, weak) id<TBPlayerViewDelegate> delegate;
 @property (nonatomic, strong) AVPlayer *player;
 @property (nonatomic, readonly) AVPlayerLayer *playerLayer;
+// Move the actual player-backed view between the watch screen and mini player without detaching its player.
+- (UIView *)takeVideoSurface;
+- (void)adoptVideoSurface:(UIView *)surface player:(AVPlayer *)player;
 
 @property (nonatomic) BOOL isLive;                   // LIVE badge instead of the slider
 @property (nonatomic) BOOL playing;                  // the play/pause button's state
+@property (nonatomic) BOOL replay;
 @property (nonatomic) BOOL fullscreen;               // the button's state
 @property (nonatomic) BOOL chatVisible;
 @property (nonatomic) BOOL chatButtonHidden;         // (no chat for clips)
@@ -58,6 +63,7 @@
 // Off by default (shorts keep their own swipe); the watch screen turns it on.
 @property (nonatomic) BOOL advancedGesturesEnabled;
 - (void)reloadGestureSettings;
+- (void)checkSystemVolume;
 @property (nonatomic) BOOL minimizeButtonHidden;     // the watch screen hides it for live streams
 
 // The chapters' boundaries as fractions of the duration (0..1) and their titles; nil clears them

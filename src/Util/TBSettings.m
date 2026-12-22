@@ -31,6 +31,8 @@ NSString * const TBQualityAuto = @"auto";
         @"autoplayNext": @NO,
         @"progressiveOnly": @NO,
         @"playbackRate": @1.0f,
+        @"centeredControls": @NO,
+        @"commentGIFsEnabled": @NO,
         @"volumeBrightnessGesture": @YES,
         @"twoFingerTapGesture": @YES,
         @"skipGesture": @YES,
@@ -90,6 +92,10 @@ NSString * const TBQualityAuto = @"auto";
     return (rate >= 0.5f && rate <= 2.0f) ? rate : 1.0f;
 }
 + (void)setPlaybackRate:(float)value { [DEF setFloat:MAX(0.5f, MIN(2.0f, value)) forKey:@"playbackRate"]; [self notify]; }
++ (BOOL)centeredControls { return [DEF boolForKey:@"centeredControls"]; }
++ (void)setCenteredControls:(BOOL)value { [DEF setBool:value forKey:@"centeredControls"]; [self notify]; }
++ (BOOL)commentGIFsEnabled { return [DEF boolForKey:@"commentGIFsEnabled"]; }
++ (void)setCommentGIFsEnabled:(BOOL)value { [DEF setBool:value forKey:@"commentGIFsEnabled"]; [self notify]; }
 
 #pragma mark - Gestures
 

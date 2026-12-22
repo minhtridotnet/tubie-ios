@@ -7,6 +7,7 @@
 NSString * const TBImageDidLoadNotification = @"TBImageDidLoadNotification";
 
 static const NSUInteger TBMaxImageFileBytes = 6 * 1024 * 1024;
+static const NSUInteger TBMaxPreviewFileBytes = 2 * 1024 * 1024;
 static const NSInteger TBMaxConcurrentLoads = 4;
 static const NSTimeInterval TBFailureRetryInterval = 45;          // a failed image is asked for again after this
 static const NSTimeInterval TBDiskMaxAge = 10 * 86400.0;
@@ -128,6 +129,39 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
     return result;
 }
 
+// Comment attachments deliberately decode only a bounded first frame. The encoded file and dimensions
+// are checked before ImageIO is allowed to decode, even on devices that have little free memory.
+static UIImage *TBDecodeStillPreview(NSData *data, NSUInteger *costOut)
+{
+    if (!data.length || data.length > TBMaxPreviewFileBytes) return nil;
+    NSDictionary *sourceOptions = @{(__bridge id)kCGImageSourceShouldCache: @NO};
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, (__bridge CFDictionaryRef)sourceOptions);
+    if (!source) return nil;
+    UIImage *image = nil;
+    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+    NSDictionary *props = (__bridge NSDictionary *)properties;
+    NSUInteger width = [props[(__bridge id)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+    NSUInteger height = [props[(__bridge id)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+    if (width > 0 && height > 0 && width <= 1024 && height <= 1024) {
+        NSDictionary *options = @{(__bridge id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                                  (__bridge id)kCGImageSourceThumbnailMaxPixelSize: @192,
+                                  (__bridge id)kCGImageSourceCreateThumbnailWithTransform: @YES};
+        CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        if (thumb) {
+            CGImageRef decoded = TBCreateDecodedImage(thumb);
+            if (decoded) {
+                image = [UIImage imageWithCGImage:decoded];
+                if (costOut) *costOut = CGImageGetBytesPerRow(decoded) * CGImageGetHeight(decoded);
+                CGImageRelease(decoded);
+            }
+            CGImageRelease(thumb);
+        }
+    }
+    if (properties) CFRelease(properties);
+    CFRelease(source);
+    return image;
+}
+
 #pragma mark - Bookkeeping
 
 @interface TBImageToken : NSObject
@@ -140,6 +174,8 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 
 @interface TBImageJob : NSObject
 @property (nonatomic, copy) NSString *url;
+@property (nonatomic, copy) NSString *cacheKey;
+@property (nonatomic) BOOL stillPreview;
 @property (nonatomic) CGFloat maxPixels;
 @property (nonatomic, strong) NSMutableArray *tokens;
 @property (nonatomic) BOOL notify;      // somebody asked through -imageForURL:
@@ -228,15 +264,18 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
     return YES;
 }
 
-- (TBImageJob *)jobForURL:(NSString *)url maxPixels:(CGFloat)maxPixels
+- (TBImageJob *)jobForURL:(NSString *)url maxPixels:(CGFloat)maxPixels stillPreview:(BOOL)stillPreview
 {
-    TBImageJob *job = self.jobs[url];
+    NSString *key = stillPreview ? [@"preview:" stringByAppendingString:url] : url;
+    TBImageJob *job = self.jobs[key];
     if (!job) {
         job = [[TBImageJob alloc] init];
         job.url = url;
+        job.cacheKey = key;
+        job.stillPreview = stillPreview;
         job.maxPixels = maxPixels;
         job.tokens = [NSMutableArray array];
-        self.jobs[url] = job;
+        self.jobs[key] = job;
         [self.queue addObject:job];
     } else if (!job.started) {
         // asked for again: to the front of the line
@@ -252,7 +291,7 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
     UIImage *image = [self.memory objectForKey:url];
     if (image) return image;
     if ([self hasFailed:url]) return nil;
-    TBImageJob *job = [self jobForURL:url maxPixels:0];
+    TBImageJob *job = [self jobForURL:url maxPixels:0 stillPreview:NO];
     job.notify = YES;
     [self pump];
     return nil;
@@ -260,18 +299,29 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 
 - (id)loadImage:(NSString *)url maxPixels:(CGFloat)maxPixels completion:(void (^)(UIImage *))completion
 {
+    return [self loadImage:url maxPixels:maxPixels stillPreview:NO completion:completion];
+}
+
+- (id)loadStillPreview:(NSString *)url completion:(void (^)(UIImage *))completion
+{
+    return [self loadImage:url maxPixels:192 stillPreview:YES completion:completion];
+}
+
+- (id)loadImage:(NSString *)url maxPixels:(CGFloat)maxPixels stillPreview:(BOOL)stillPreview completion:(void (^)(UIImage *))completion
+{
     if (!url.length) {
         if (completion) completion(nil);
         return nil;
     }
-    UIImage *image = [self.memory objectForKey:url];
-    if (image || [self hasFailed:url]) {
+    NSString *key = stillPreview ? [@"preview:" stringByAppendingString:url] : url;
+    UIImage *image = [self.memory objectForKey:key];
+    if (image || [self hasFailed:key]) {
         if (completion) completion(image);
         return nil;
     }
-    TBImageJob *job = [self jobForURL:url maxPixels:maxPixels];
+    TBImageJob *job = [self jobForURL:url maxPixels:maxPixels stillPreview:stillPreview];
     TBImageToken *token = [[TBImageToken alloc] init];
-    token.url = url;
+    token.url = key;
     token.completion = completion;
     [job.tokens addObject:token];
     [self pump];
@@ -288,7 +338,7 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
     [job.tokens removeObjectIdenticalTo:t];
     if (!job.started && !job.notify && job.tokens.count == 0) {
         [self.queue removeObjectIdenticalTo:job];
-        [self.jobs removeObjectForKey:job.url];
+        [self.jobs removeObjectForKey:job.cacheKey];
     }
 }
 
@@ -307,8 +357,7 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 
 - (void)startJob:(TBImageJob *)job
 {
-    NSString *url = job.url;
-    NSString *path = [self pathForURL:url];
+    NSString *path = [self pathForURL:job.cacheKey];
     CGFloat maxPixels = job.maxPixels;
     BOOL animate = self.animationAllowed;
     NSUInteger budget = [self animationBudget];
@@ -316,7 +365,7 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
         @autoreleasepool {
             NSData *data = [NSData dataWithContentsOfFile:path];
             NSUInteger cost = 0;
-            UIImage *image = data.length ? TBDecodeImage(data, maxPixels, animate, budget, &cost) : nil;
+            UIImage *image = job.stillPreview ? TBDecodeStillPreview(data, &cost) : TBDecodeImage(data, maxPixels, animate, budget, &cost);
             if (image) {
                 dispatch_async(dispatch_get_main_queue(), ^{ [self finishJob:job image:image cost:cost]; });
                 return;
@@ -329,35 +378,39 @@ static UIImage *TBDecodeImage(NSData *data, CGFloat maxPixels, BOOL animate, NSU
 
 - (void)downloadJob:(TBImageJob *)job path:(NSString *)path
 {
+    if (job.stillPreview && !job.tokens.count) { [self finishJob:job image:nil cost:0]; return; }
     CGFloat maxPixels = job.maxPixels;
     BOOL animate = self.animationAllowed;
     NSUInteger budget = [self animationBudget];
     NSDictionary *headers = @{ @"Accept": @"image/png,image/gif,image/jpeg,image/*;q=0.8,*/*;q=0.5" };
-    [TBHTTP get:job.url headers:headers completion:^(NSInteger status, NSData *body, NSDictionary *responseHeaders, NSError *error) {
-        if (error || status != 200 || body.length == 0 || body.length > TBMaxImageFileBytes) {
+    TBHTTPCompletion completion = ^(NSInteger status, NSData *body, NSDictionary *responseHeaders, NSError *error) {
+        NSUInteger limit = job.stillPreview ? TBMaxPreviewFileBytes : TBMaxImageFileBytes;
+        if (error || status != 200 || body.length == 0 || body.length > limit || (job.stillPreview && !job.tokens.count)) {
             [self finishJob:job image:nil cost:0];
             return;
         }
         dispatch_async(self.workQueue, ^{
             @autoreleasepool {
                 NSUInteger cost = 0;
-                UIImage *image = TBDecodeImage(body, maxPixels, animate, budget, &cost);
-                if (image) [body writeToFile:path atomically:YES];
+                UIImage *image = job.stillPreview ? TBDecodeStillPreview(body, &cost) : TBDecodeImage(body, maxPixels, animate, budget, &cost);
+                if (image) [(job.stillPreview ? UIImagePNGRepresentation(image) : body) writeToFile:path atomically:YES];
                 dispatch_async(dispatch_get_main_queue(), ^{ [self finishJob:job image:image cost:cost]; });
             }
         });
-    }];
+    };
+    if (job.stillPreview) [TBHTTP get:job.url headers:headers maximumBytes:TBMaxPreviewFileBytes completion:completion];
+    else [TBHTTP get:job.url headers:headers completion:completion];
 }
 
 - (void)finishJob:(TBImageJob *)job image:(UIImage *)image cost:(NSUInteger)cost
 {
     self.running--;
-    if (self.jobs[job.url] == job) [self.jobs removeObjectForKey:job.url];
+    if (self.jobs[job.cacheKey] == job) [self.jobs removeObjectForKey:job.cacheKey];
     if (image) {
-        [self.memory setObject:image forKey:job.url cost:MAX(cost, (NSUInteger)1024)];
-        [self.failed removeObjectForKey:job.url];
+        [self.memory setObject:image forKey:job.cacheKey cost:MAX(cost, (NSUInteger)1024)];
+        [self.failed removeObjectForKey:job.cacheKey];
     } else {
-        self.failed[job.url] = [NSDate date];
+        if (!job.stillPreview || job.tokens.count) self.failed[job.cacheKey] = [NSDate date];
     }
     for (TBImageToken *token in [job.tokens copy]) {
         void (^completion)(UIImage *) = token.completion;

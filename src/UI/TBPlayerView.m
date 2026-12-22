@@ -18,7 +18,7 @@ static const CGFloat TBBarHeight = 44;
 @end
 
 @interface TBPlayerView () <UIGestureRecognizerDelegate>
-@property (nonatomic, strong) TBVideoLayerView *videoView;
+@property (nonatomic, strong) UIView *videoView;
 @property (nonatomic, strong) UIView *controls;
 @property (nonatomic, strong) UIImageView *topGradient;
 @property (nonatomic, strong) UIImageView *bottomGradient;
@@ -53,6 +53,7 @@ static const CGFloat TBBarHeight = 44;
 @property (nonatomic, strong) UITapGestureRecognizer *twoFingerTap;
 @property (nonatomic, strong) UIPinchGestureRecognizer *pinch;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
+@property (nonatomic, strong) UIPanGestureRecognizer *minimizePan;
 @property (nonatomic, strong) UILongPressGestureRecognizer *hold;
 @property (nonatomic) BOOL holdActive;               // a finger is held on the picture and the video runs at 2x
 @property (nonatomic, strong) NSArray *chapterFractions;
@@ -66,6 +67,8 @@ static const CGFloat TBBarHeight = 44;
 @property (nonatomic) BOOL panIsVolume;
 @property (nonatomic) CGFloat panStartValue;
 @property (nonatomic, strong) NSTimer *hudTimer;
+@property (nonatomic) CGFloat lastSystemVolume;
+@property (nonatomic) BOOL volumeSampled;
 @end
 
 @implementation TBPlayerView
@@ -253,6 +256,11 @@ static const CGFloat TBBarHeight = 44;
         _pan.enabled = NO;
         _pan.maximumNumberOfTouches = 1;
         [self addGestureRecognizer:_pan];
+        _minimizePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(minimizeDragged:)];
+        _minimizePan.maximumNumberOfTouches = 1;
+        _minimizePan.delegate = self;
+        _minimizePan.enabled = NO;
+        [self addGestureRecognizer:_minimizePan];
         // (a finger that stays put for half a second; one that moves first becomes the brightness/volume drag)
         _hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
         _hold.minimumPressDuration = 0.5;
@@ -291,7 +299,25 @@ static const CGFloat TBBarHeight = 44;
 - (void)setPlayer:(AVPlayer *)player
 {
     _player = player;
-    self.playerLayer.player = player;
+    if (self.playerLayer.player != player) self.playerLayer.player = player;
+}
+
+- (UIView *)takeVideoSurface
+{
+    UIView *surface = self.videoView;
+    self.videoView = nil;
+    _player = nil;
+    return surface;
+}
+
+- (void)adoptVideoSurface:(UIView *)surface player:(AVPlayer *)player
+{
+    if (!surface) { self.player = player; return; }
+    [self.videoView removeFromSuperview];
+    self.videoView = surface;
+    [self insertSubview:surface belowSubview:self.controls];
+    surface.frame = self.bounds;
+    self.player = player;
 }
 
 #pragma mark - State
@@ -302,8 +328,18 @@ static const CGFloat TBBarHeight = 44;
 {
     _playing = playing;
     if (!playing) [self endHold];
-    [self.playButton setImage:playing ? [[TBTheme shared] pauseIcon] : [[TBTheme shared] playIcon] forState:UIControlStateNormal];
-    self.playButton.accessibilityLabel = playing ? L(@"Pause") : L(@"Play");
+    if (playing) _replay = NO;
+    [self updatePlayButton];
+}
+
+- (void)setReplay:(BOOL)replay { _replay = replay; [self updatePlayButton]; }
+
+- (void)updatePlayButton
+{
+    TBTheme *theme = [TBTheme shared];
+    UIImage *image = self.replay ? [theme replayIcon] : (self.playing ? [theme pauseIcon] : [theme playIcon]);
+    [self.playButton setImage:image forState:UIControlStateNormal];
+    self.playButton.accessibilityLabel = self.replay ? L(@"Replay") : (self.playing ? L(@"Pause") : L(@"Play"));
 }
 
 - (void)setFullscreen:(BOOL)fullscreen
@@ -370,6 +406,7 @@ static const CGFloat TBBarHeight = 44;
 {
     if (buffering) [self.spinner startAnimating];
     else [self.spinner stopAnimating];
+    [self setNeedsLayout];
 }
 
 - (void)showMessage:(NSString *)text retryTitle:(NSString *)retry
@@ -503,6 +540,7 @@ static const CGFloat TBBarHeight = 44;
 {
     BOOL responds = [self.delegate respondsToSelector:@selector(playerViewDidTapMinimize:)];
     self.minimizeButton.hidden = !(responds && !self.minimizeButtonHidden);
+    [self reloadGestureSettings];
     [self setNeedsLayout];
 }
 
@@ -556,6 +594,8 @@ static const CGFloat TBBarHeight = 44;
     self.twoFingerTap.enabled = enabled && [TBSettings twoFingerTapGesture];
     self.pinch.enabled = enabled && [TBSettings pinchFullscreenGesture];
     self.pan.enabled = enabled && self.fullscreen && [TBSettings volumeBrightnessGesture];
+    self.minimizePan.enabled = enabled && !self.fullscreen && !self.isLive && !self.minimizeButtonHidden &&
+        [self.delegate respondsToSelector:@selector(playerView:minimizeDrag:)];
     self.hold.enabled = enabled && !self.isLive && [TBSettings holdSpeedGesture];
     if (!self.hold.enabled) [self endHold];
     if (!self.pan.enabled && self.panActive) {
@@ -566,6 +606,12 @@ static const CGFloat TBBarHeight = 44;
     NSInteger seconds = [TBSettings skipSeconds];
     self.backButton.accessibilityLabel = [NSString stringWithFormat:L(@"Back %ld seconds"), (long)seconds];
     self.forwardButton.accessibilityLabel = [NSString stringWithFormat:L(@"Forward %ld seconds"), (long)seconds];
+    [self setNeedsLayout];
+}
+
+- (void)minimizeDragged:(UIPanGestureRecognizer *)gesture
+{
+    if ([self.delegate respondsToSelector:@selector(playerView:minimizeDrag:)]) [self.delegate playerView:self minimizeDrag:gesture];
 }
 
 // A finger held still on the picture: 2x while it stays, the chosen speed again when it lets go (as on YouTube)
@@ -684,6 +730,10 @@ static const CGFloat TBBarHeight = 44;
         CGPoint velocity = [self.pan velocityInView:self];
         return self.fullscreen && fabs(velocity.y) > fabs(velocity.x);
     }
+    if (gestureRecognizer == self.minimizePan) {
+        CGPoint velocity = [self.minimizePan velocityInView:self];
+        return self.player && !self.fullscreen && velocity.y > 0 && velocity.y > fabs(velocity.x);
+    }
     return YES;
 }
 
@@ -708,11 +758,31 @@ static const CGFloat TBBarHeight = 44;
 
 - (CGFloat)systemVolume
 {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+    if ([session respondsToSelector:@selector(outputVolume)]) return session.outputVolume;
+#pragma clang diagnostic pop
     if (!TBModernIOS()) return [MPMusicPlayerController iPodMusicPlayer].volume;
     UISlider *slider = [self findVolumeSlider];
     if (slider) return slider.value;
     // The audio-session volume getter was introduced in iOS 6.
     return [MPMusicPlayerController iPodMusicPlayer].volume;
+}
+
+- (void)checkSystemVolume
+{
+    if (!self.advancedGesturesEnabled || !self.window || [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        self.volumeSampled = NO;
+        return;
+    }
+    CGFloat volume = [self systemVolume];
+    if (self.volumeSampled && fabs(volume - self.lastSystemVolume) > 0.001 && !(self.panActive && self.panIsVolume)) {
+        [self showHUD:[NSString stringWithFormat:@"\U0001F50A %d%%", (int)round(volume * 100)]];
+        [self hideHUDAfterDelay];
+    }
+    self.lastSystemVolume = volume;
+    self.volumeSampled = YES;
 }
 
 - (BOOL)setSystemVolume:(CGFloat)volume
@@ -789,13 +859,25 @@ static const CGFloat TBBarHeight = 44;
     // bottom bar
     CGFloat y = [self bottomBarTop];
     CGFloat x = left + 4;
-    self.playButton.frame = CGRectMake(x, y + 2, 40, 40);
-    x += 44;
-    if (!self.isLive) {
-        self.backButton.frame = CGRectMake(x, y + 2, 40, 40);
-        x += 40;
-        self.forwardButton.frame = CGRectMake(x, y + 2, 40, 40);
+    BOOL centered = self.advancedGesturesEnabled && [TBSettings centeredControls];
+    BOOL centerObscured = centered && (self.spinner.isAnimating || !self.messageLabel.hidden || !self.retryButton.hidden);
+    self.playButton.hidden = centerObscured;
+    self.backButton.hidden = self.forwardButton.hidden = self.isLive || centerObscured;
+    if (centered) {
+        CGFloat centerX = (left + b.size.width - right) / 2;
+        CGFloat centerY = (top + TBBarHeight + y) / 2;
+        self.playButton.frame = CGRectMake(centerX - 26, centerY - 26, 52, 52);
+        self.backButton.frame = CGRectMake(centerX - 80, centerY - 22, 44, 44);
+        self.forwardButton.frame = CGRectMake(centerX + 36, centerY - 22, 44, 44);
+    } else {
+        self.playButton.frame = CGRectMake(x, y + 2, 40, 40);
         x += 44;
+        if (!self.isLive) {
+            self.backButton.frame = CGRectMake(x, y + 2, 40, 40);
+            x += 40;
+            self.forwardButton.frame = CGRectMake(x, y + 2, 40, 40);
+            x += 44;
+        }
     }
     CGFloat rightX = b.size.width - right - 4;
     self.fullscreenButton.frame = CGRectMake(rightX - 40, y + 2, 40, 40);

@@ -56,6 +56,7 @@
 // player controls, drawn in white
 - (UIImage *)playIcon;
 - (UIImage *)pauseIcon;
+- (UIImage *)replayIcon;
 - (UIImage *)fullscreenIconEnter:(BOOL)enter;
 - (UIImage *)chatIconOn:(BOOL)on;
 - (UIImage *)gearIconWhite;

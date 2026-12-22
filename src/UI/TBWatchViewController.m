@@ -257,6 +257,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) double rateProbePosition;
 @property (nonatomic) NSUInteger rateProbeMisses;
 @property (nonatomic) BOOL handedOffPlayback;
+@property (nonatomic) BOOL minimizeDragging;
+@property (nonatomic) BOOL completingMinimizeDrag;
+@property (nonatomic, strong) UIImageView *minimizeBackdrop;
 @property (nonatomic) NSInteger pendingSheet;    // 1 quality, 2 share, 3 rate
 @property (nonatomic, strong) NSArray *chapters;         // TBChapter, parsed from the description
 @property (nonatomic, strong) TBPlaybackSession *sessionToAdopt;   // set by initWithSession: before the view loads
@@ -383,6 +386,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     [self becomeFirstResponder];
     [self restoreVideoSurface];
+    [self.playerView checkSystemVolume];
     if (self.wantsToPlay && self.itemReady && !self.ended && self.player.rate < 0.01f) [self resumePlayback];
 }
 
@@ -427,8 +431,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)viewWillLayoutSubviews
 {
     [super viewWillLayoutSubviews];
+    if (self.minimizeDragging) return;
     CGRect b = self.view.bounds;
     BOOL fills = [self videoFillsScreen];
+    if (self.playerView.fullscreen != fills) self.playerView.fullscreen = fills;
     UIEdgeInsets safe = TBSafeAreaInsets(self.view);   // the notch and the home indicator (iOS 11+), else zero
     // the status bar (20 on iOS 6), or the notch on iOS 11+ (also when the status bar is hidden)
     CGFloat statusBar = TBModernTopInset(self.view, fills ? 0 : 20);
@@ -607,6 +613,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self resetRateProbe];
     self.ended = NO;
     self.itemReady = NO;
+    self.playerView.replay = NO;
     self.playerView.retryHandler = nil;
     [self.playerView showMessage:nil retryTitle:nil];
     self.playerView.controlsLocked = NO;
@@ -759,8 +766,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 #pragma mark - Speed
 
-// Legacy HLS sometimes accepts the requested rate but advances at 1x. Try it in place when
-// a progressive rendition is unavailable and verify progress before falling back to MP4.
+// iOS 5–6 requires a progressive MP4 for faster playback. Verify that the ready file actually
+// advances at the requested rate before advertising support for it.
 
 // YES when the item playing (or about to play) can run at this rate
 - (BOOL)itemTakesRate:(float)rate
@@ -768,6 +775,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (fabsf(rate - 1.0f) < 0.01f) return YES;
     if (self.source.isLive || self.video.isLive) return NO;
     if (TBModernIOS()) return YES;
+    if (fabsf(self.rejectedLegacyRate - rate) < 0.01f) return NO;
     return self.speedMP4 || ![self rateNeedsMP4:rate];
 }
 
@@ -776,7 +784,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     if (TBModernIOS() || self.source.isLive || !self.source.variants.count || fabsf(rate - 1.0f) < 0.01f) return NO;
     if (rate < 1.0f) return !TBIsIOS6();
-    return self.source.progressiveURL.length || fabsf(self.rejectedLegacyRate - rate) < 0.01f;
+    return YES;
 }
 
 // The chosen speed if the item can play it (else 1x, e.g. while the MP4 is still being fetched)
@@ -813,7 +821,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     BOOL live = self.source ? self.source.isLive : self.video.isLive;
     float rate = [self appliedRate];
-    if (!TBModernIOS() && self.source.variants.count && !self.speedMP4 && rate > 1.0f &&
+    if (!TBModernIOS() && rate > 1.0f &&
         self.verifiedLegacyRate < rate - 0.01f) rate = 1.0f;
     self.playerView.speedTitle = live ? @"" : [NSString stringWithFormat:@"%g×", rate];
     TBWatchActionsCell *actions = (TBWatchActionsCell *)[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:TBWatchSectionInfo]];
@@ -831,7 +839,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)checkLegacyRateAtPosition:(double)position
 {
     float target = self.playbackRate;
-    if (TBModernIOS() || self.source.isLive || !self.source.variants.count || self.speedMP4 || target <= 1.0f ||
+    if (TBModernIOS() || self.source.isLive || (self.source.hasHLS && !self.speedMP4) || target <= 1.0f ||
         !self.itemReady || !self.wantsToPlay || self.ended || self.holdingFast || ![self itemTakesRate:target] ||
         self.pendingSeek >= 0 || (self.inBackground && ![TBSettings backgroundAudio])) {
         [self resetRateProbe];
@@ -866,7 +874,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         return;
     }
     if (++self.rateProbeMisses < 2) return;
-    TBLog(@"Speed %g×: HLS advancing at %.2f×, trying MP4", target, observed);
+    TBLog(@"Speed %g×: MP4 advancing at %.2f×", target, observed);
     [self rejectLegacyRate];
 }
 
@@ -876,8 +884,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.rejectedLegacyRate = self.playbackRate;
     [self resetRateProbe];
     [self applyRate];
-    if (self.speedLookupFailed) [self showSpeedUnavailable];
-    else [self switchSourceForRate];
+    [TBUtils alertWithTitle:L(@"Speed") message:L(@"This stream cannot play at that speed. Playback continues at 1×.")];
 }
 
 - (void)showSpeedUnavailable
@@ -944,7 +951,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)choosePlaybackRate:(float)rate
 {
     if (!isfinite(rate) || rate < 0.5f || rate > 2.0f) return;
-    if (fabsf(rate - self.playbackRate) > 0.01f || self.speedLookupFailed) {
+    if (fabsf(rate - self.playbackRate) > 0.01f || self.speedLookupFailed || fabsf(self.rejectedLegacyRate - rate) < 0.01f) {
         self.rejectedLegacyRate = 0;
         self.speedLookupFailed = NO;
         [self resetRateProbe];
@@ -1094,7 +1101,12 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.player pause];
     [self.playerView setBuffering:NO];
     self.playerView.playing = NO;
+    self.captionLabel.hidden = YES;
+    self.skipLabel.hidden = YES;
     [self showReplayControl];
+    double duration = CMTimeGetSeconds(self.item.duration);
+    if (!isfinite(duration) || duration <= 0) duration = self.video.lengthSeconds;
+    if (duration > 0) [self.playerView setProgress:1 duration:duration position:duration];
     [TBSettings setResumePosition:0 forVideo:self.video.videoId];
     [[TBLibrary shared] updatePosition:0 forVideo:self.video.videoId];
     if (self.source.info) {
@@ -1113,12 +1125,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)showReplayControl
 {
-    __weak TBWatchViewController *weakSelf = self;
-    self.playerView.retryHandler = ^{
-        TBWatchViewController *s = weakSelf;
-        [s playerViewDidTapPlayPause:s.playerView];
-    };
-    [self.playerView showMessage:nil retryTitle:L(@"Replay")];
+    self.playerView.retryHandler = nil;
+    [self.playerView showMessage:nil retryTitle:nil];
+    self.playerView.replay = YES;
+    self.playerView.controlsLocked = YES;
 }
 
 - (TBVideo *)nextVideo
@@ -1250,6 +1260,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (!self.item) { self.pendingSeek = seconds; return; }
     if (self.ended && !self.source.isLive) {
         self.ended = NO;
+        self.playerView.replay = NO;
         self.playerView.retryHandler = nil;
         [self.playerView showMessage:nil retryTitle:nil];
         if (self.pendingSeek >= 0) {
@@ -1375,7 +1386,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         [self startWithVideo:self.video];
         return;
     }
-    self.playerView.player = self.player;
+    [self.playerView adoptVideoSurface:session.videoSurface player:self.player];
     [[TBMiniPlayer shared] finishExpansionOfSession:session];
     [self observeItem:self.item];
     self.lastProgressTime = [NSDate timeIntervalSinceReferenceDate];
@@ -1439,8 +1450,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     session.rejectedLegacyRate = self.rejectedLegacyRate;
     session.speedLookupFailed = self.speedLookupFailed;
     session.speedMP4 = self.speedMP4;
-    // Transfer observation and attach the new surface before releasing the old one.
+    // Transfer the original player-backed view, keeping its AVPlayerLayer.player unchanged.
     [self detachItem];
+    session.videoSurface = [self.playerView takeVideoSurface];
     [TBMiniPlayer shared].onExpand = ^BOOL(TBPlaybackSession *s) {
         UIViewController *presenter = [TBNavigator presenterFrom:nil];
         if (!presenter || !presenter.view.window || presenter.isBeingPresented || presenter.isBeingDismissed || presenter.presentedViewController) return NO;
@@ -1449,15 +1461,104 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         return YES;
     };
     [[TBMiniPlayer shared] showSession:session];
-    self.playerView.player = nil;
     self.player = nil;
     self.source = nil;
     self.handedOffPlayback = YES;
     self.wantsToPlay = NO;
     [self teardownPlayback];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    if (session.wantsToPlay && session.player.rate < 0.01f) [session play];
-    [self dismissViewControllerAnimated:YES completion:nil];
+    [[TBMiniPlayer shared] resumeSessionIfNeeded:session];
+    [self dismissViewControllerAnimated:!self.completingMinimizeDrag completion:^{
+        [[TBMiniPlayer shared] resumeSessionIfNeeded:session];
+    }];
+}
+
+- (void)beginMinimizeDrag
+{
+    self.minimizeDragging = YES;
+    UIView *under = self.presentingViewController.view;
+    CGSize size = self.view.bounds.size;
+    if (under && size.width > 0 && size.height > 0 && under.bounds.size.width > 0 && under.bounds.size.height > 0) {
+        UIGraphicsBeginImageContextWithOptions(size, YES, 1);
+        CGContextRef context = UIGraphicsGetCurrentContext();
+        if (context) {
+            CGContextScaleCTM(context, size.width / under.bounds.size.width, size.height / under.bounds.size.height);
+            [under.layer renderInContext:context];
+            self.minimizeBackdrop = [[UIImageView alloc] initWithImage:UIGraphicsGetImageFromCurrentImageContext()];
+        }
+        UIGraphicsEndImageContext();
+        self.minimizeBackdrop.frame = self.view.bounds;
+        self.minimizeBackdrop.userInteractionEnabled = NO;
+        if (self.minimizeBackdrop) [self.view insertSubview:self.minimizeBackdrop atIndex:0];
+    }
+    self.captionLabel.alpha = 0;
+    self.skipLabel.alpha = 0;
+}
+
+- (void)updateMinimizeDrag:(CGFloat)distance
+{
+    CGFloat range = MAX(100, self.view.bounds.size.height * 0.45f);
+    CGFloat progress = MAX(0, MIN(1, distance / range));
+    CGFloat scale = 1 - 0.35f * progress;
+    self.playerView.transform = CGAffineTransformScale(CGAffineTransformMakeTranslation(0, distance), scale, scale);
+    self.tableView.transform = CGAffineTransformMakeTranslation(0, distance);
+    self.tableView.alpha = 1 - progress;
+}
+
+- (void)resetMinimizeDrag
+{
+    self.completingMinimizeDrag = NO;
+    [UIView animateWithDuration:0.2 animations:^{
+        self.playerView.transform = CGAffineTransformIdentity;
+        self.tableView.transform = CGAffineTransformIdentity;
+        self.tableView.alpha = 1;
+        self.captionLabel.alpha = 1;
+        self.skipLabel.alpha = 1;
+    } completion:^(BOOL finished) {
+        [self.minimizeBackdrop removeFromSuperview];
+        self.minimizeBackdrop = nil;
+        self.minimizeDragging = NO;
+        [self.view setNeedsLayout];
+    }];
+}
+
+- (void)playerView:(TBPlayerView *)view minimizeDrag:(UIPanGestureRecognizer *)gesture
+{
+    CGFloat distance = MAX(0, [gesture translationInView:self.view].y);
+    switch (gesture.state) {
+        case UIGestureRecognizerStateBegan:
+            if (!self.minimizeDragging && ![self videoFillsScreen] && self.item && self.source && !self.source.isLive) [self beginMinimizeDrag];
+            break;
+        case UIGestureRecognizerStateChanged:
+            if (self.minimizeDragging && !self.completingMinimizeDrag) [self updateMinimizeDrag:distance];
+            break;
+        case UIGestureRecognizerStateEnded: {
+            if (!self.minimizeDragging || self.completingMinimizeDrag) break;
+            CGFloat velocity = [gesture velocityInView:self.view].y;
+            BOOL minimize = ![self videoFillsScreen] && self.item && self.source && !self.source.isLive &&
+                (distance > MIN(100, self.view.bounds.size.height * 0.2f) || (distance > 25 && velocity > 650));
+            if (!minimize) { [self resetMinimizeDrag]; break; }
+            AVPlayerItem *item = self.item;
+            self.completingMinimizeDrag = YES;
+            [UIView animateWithDuration:0.18 animations:^{
+                CGFloat scale = MIN(0.65f, 110.0f / MAX(1, self.playerView.bounds.size.width));
+                CGFloat y = self.view.bounds.size.height - 80 - self.playerView.center.y;
+                CGFloat x = 55 - self.playerView.center.x;
+                self.playerView.transform = CGAffineTransformScale(CGAffineTransformMakeTranslation(x, y), scale, scale);
+                self.tableView.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height);
+                self.tableView.alpha = 0;
+            } completion:^(BOOL finished) {
+                if (self.item == item && self.source && !self.source.isLive) [self minimizeToMiniPlayer];
+                else [self resetMinimizeDrag];
+            }];
+            break;
+        }
+        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateFailed:
+            if (self.minimizeDragging && !self.completingMinimizeDrag) [self resetMinimizeDrag];
+            break;
+        default: break;
+    }
 }
 
 #pragma mark - Captions
@@ -1517,6 +1618,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)tick
 {
+    [self.playerView checkSystemVolume];
     if (!self.item) return;
     if (!self.inBackground && self.view.window) {
         [self updateIdleTimer];
@@ -1543,13 +1645,21 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         AVPlayerItem *item = self.item;
         [self checkLegacyRateAtPosition:position];
         if (self.item != item) return;
-        if (duration > 0) [self.playerView setProgress:position / duration duration:duration position:position];
+        if (!self.ended && duration > 0) [self.playerView setProgress:position / duration duration:duration position:position];
         // SponsorBlock: a segment that starts here is jumped over
         if (self.wantsToPlay && self.itemReady) {
             for (TBSponsorSegment *seg in self.sponsorSegments) {
                 if (position >= seg.start && position < seg.end - 0.5 && fabs(seg.end - self.lastSkippedEnd) > 0.1) {
                     self.lastSkippedEnd = seg.end;
                     [self resetRateProbe];
+                    // Seeking through the final segment can leave older players at EOF without an end notification.
+                    double declaredDuration = self.video.lengthSeconds;
+                    BOOL endsVideo = duration > 0 && seg.end >= duration - 0.5;
+                    if (declaredDuration > 0 && fabs(duration - declaredDuration) < 2.0 && seg.end >= declaredDuration - 0.5) endsVideo = YES;
+                    if (endsVideo) {
+                        [self finishPlayback];
+                        return;
+                    }
                     [self.player seekToTime:CMTimeMakeWithSeconds(seg.end, 600)];
                     self.skipLabel.text = [NSString stringWithFormat:L(@"Skipped: %@"), [seg title]];
                     self.skipLabel.hidden = NO;
@@ -1560,7 +1670,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             }
         }
         // captions
-        if (self.captionCues.count) {
+        if (!self.ended && self.captionCues.count) {
             TBCaptionCue *cue = [TBCaptions cueAtTime:position inCues:self.captionCues];
             if (cue && ![cue.text isEqualToString:self.captionLabel.text]) { self.captionLabel.text = cue.text; [self layoutOverlays]; }
             self.captionLabel.hidden = !cue || self.inBackground;
@@ -1577,7 +1687,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         TBLog(@"No progress for %.0f s, reloading", now - self.lastProgressTime);
         self.lastProgressTime = now;
         if (self.source.isLive) [self handlePlaybackFailure:TBMakeError(TBErrorNetwork, L(@"The stream could not be played. It may have ended, or the connection is too slow."))];
-        else if (!TBModernIOS() && self.source.hasHLS && !self.speedMP4 && self.playbackRate > 1.0f && [self itemTakesRate:self.playbackRate] && !self.holdingFast) {
+        else if (!TBModernIOS() && (!self.source.hasHLS || self.speedMP4) && self.playbackRate > 1.0f && [self itemTakesRate:self.playbackRate] && !self.holdingFast) {
             [self rejectLegacyRate];
         }
         else { [self.player pause]; [self resumePlayback]; }
@@ -1755,7 +1865,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     // A hold uses the current ready rendition. Do not retry a rejected legacy HLS rate or
     // initiate a network lookup or item replacement for a transient gesture.
     if (self.source.isLive || !self.wantsToPlay || !self.itemReady || self.ended || self.player.rate < 0.01f) return NO;
-    if (!TBModernIOS() && self.source.hasHLS && !self.speedMP4 && self.rejectedLegacyRate > 1.0f) return NO;
+    if (!TBModernIOS()) {
+        if ((self.source.hasHLS && !self.speedMP4) || self.rejectedLegacyRate > 1.0f) return NO;
+        if (self.verifiedLegacyRate < 1.99f) return NO;
+    }
     self.holdingFast = YES;
     [self resetRateProbe];
     [self applyRate];

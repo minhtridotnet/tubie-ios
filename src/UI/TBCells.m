@@ -5,6 +5,7 @@
 #import "TBUtils.h"
 #import "TBModern.h"
 #import "TBCommon.h"
+#import "TBSettings.h"
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kCardPad = 8;
@@ -563,6 +564,10 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, strong) UILabel *authorLabel;
 @property (nonatomic, strong) TBLinkLabel *bodyLabel;
 @property (nonatomic, strong) UILabel *footerLabel;
+@property (nonatomic, strong) UIImageView *mediaPreview;
+@property (nonatomic, strong) UILabel *mediaPlaceholder;
+@property (nonatomic, strong) id mediaToken;
+@property (nonatomic, copy) NSString *mediaURL;
 @end
 
 @implementation TBCommentCell
@@ -570,6 +575,25 @@ static const CGFloat kRowThumbWidth = 136;
 + (NSString *)reuseIdentifier { return @"comment"; }
 
 + (UIFont *)textFont { return [UIFont systemFontOfSize:14]; }
+
++ (NSString *)previewURLForComment:(id)comment
+{
+    return [TBSettings commentGIFsEnabled] && [[comment valueForKey:@"hasMediaAttachment"] boolValue] ? [comment valueForKey:@"mediaURL"] : nil;
+}
+
++ (NSString *)mediaNameForComment:(id)comment
+{
+    NSString *name = [comment valueForKey:@"mediaName"];
+    return name.length ? [NSString stringWithFormat:@"[%@]", name] : @"[GIF]";
+}
+
++ (NSString *)displayTextForComment:(id)comment
+{
+    NSString *text = [comment valueForKey:@"text"] ?: @"";
+    if (![[comment valueForKey:@"hasMediaAttachment"] boolValue] || [self previewURLForComment:comment].length) return text;
+    NSString *label = [self mediaNameForComment:comment];
+    return text.length ? [NSString stringWithFormat:@"%@\n%@", text, label] : label;
+}
 
 // The width the text gets in a cell of this width: right of the avatar (smaller and indented for a reply), clear of
 // the disclosure chevron of a comment with replies. The same sum for the height and the layout.
@@ -581,12 +605,13 @@ static const CGFloat kRowThumbWidth = 136;
 
 + (CGFloat)heightForComment:(id)comment width:(CGFloat)width
 {
-    NSString *text = [comment valueForKey:@"text"] ?: @"";
+    NSString *text = [self displayTextForComment:comment];
     BOOL reply = [[comment valueForKey:@"isReply"] boolValue];
     BOOL accessory = !reply && [[comment valueForKey:@"replyCount"] integerValue] > 0;
     CGFloat textWidth = [self textWidthForCellWidth:width reply:reply accessory:accessory];
     CGFloat textHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:0];
-    return MAX(66, 10 + 18 + 2 + textHeight + 4 + 16 + 10);
+    CGFloat mediaHeight = [self previewURLForComment:comment].length ? 104 : 0;
+    return MAX(66, 10 + 18 + 2 + textHeight + mediaHeight + 4 + 16 + 10);
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
@@ -612,12 +637,44 @@ static const CGFloat kRowThumbWidth = 136;
             if (s.onLink) s.onLink(url, label);
         };
         [self.contentView addSubview:_bodyLabel];
+        _mediaPreview = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _mediaPreview.contentMode = UIViewContentModeScaleAspectFit;
+        _mediaPreview.clipsToBounds = YES;
+        _mediaPreview.hidden = YES;
+        [self.contentView addSubview:_mediaPreview];
+        _mediaPlaceholder = [[UILabel alloc] initWithFrame:CGRectZero];
+        _mediaPlaceholder.font = [UIFont systemFontOfSize:12];
+        _mediaPlaceholder.textAlignment = UITextAlignmentCenter;
+        _mediaPlaceholder.numberOfLines = 2;
+        _mediaPlaceholder.hidden = YES;
+        [self.contentView addSubview:_mediaPlaceholder];
         _footerLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _footerLabel.backgroundColor = [UIColor clearColor];
         _footerLabel.font = [UIFont systemFontOfSize:11];
         [self.contentView addSubview:_footerLabel];
     }
     return self;
+}
+
+- (void)dealloc
+{
+    if (_mediaToken) [[TBImageLoader shared] cancelToken:_mediaToken];
+}
+
+- (void)clearMediaPreview
+{
+    if (self.mediaToken) [[TBImageLoader shared] cancelToken:self.mediaToken];
+    self.mediaToken = nil;
+    self.mediaURL = nil;
+    self.mediaPreview.image = nil;
+    self.mediaPreview.hidden = YES;
+    self.mediaPlaceholder.hidden = YES;
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    [self clearMediaPreview];
 }
 
 - (void)configureWithComment:(id)comment
@@ -633,9 +690,32 @@ static const CGFloat kRowThumbWidth = 136;
     if (pinned) [head appendFormat:@" · %@", L(@"Pinned")];
     self.authorLabel.text = head;
     self.authorLabel.textColor = creator ? [t accentColor] : [t secondaryTextColor];
-    [self.bodyLabel setText:[comment valueForKey:@"text"] ?: @"" knownLinks:[comment valueForKey:@"textLinks"]];
+    [self.bodyLabel setText:[TBCommentCell displayTextForComment:comment] knownLinks:[comment valueForKey:@"textLinks"]];
     self.bodyLabel.textColor = [t primaryTextColor];
     self.bodyLabel.linkColor = [t linkColor];
+    [self clearMediaPreview];
+    NSString *url = [TBCommentCell previewURLForComment:comment];
+    if (url.length) {
+        self.mediaURL = url;
+        self.mediaPreview.hidden = NO;
+        self.mediaPlaceholder.hidden = NO;
+        self.mediaPlaceholder.text = [TBCommentCell mediaNameForComment:comment];
+        self.mediaPlaceholder.textColor = [t secondaryTextColor];
+        self.mediaPlaceholder.backgroundColor = [t backgroundColor];
+        __weak TBCommentCell *weakSelf = self;
+        __block BOOL answered = NO;
+        id token = [[TBImageLoader shared] loadStillPreview:url completion:^(UIImage *image) {
+            answered = YES;
+            TBCommentCell *cell = weakSelf;
+            if (!cell || ![cell.mediaURL isEqualToString:url]) return;
+            cell.mediaToken = nil;
+            if (image && [TBSettings commentGIFsEnabled]) {
+                cell.mediaPreview.image = image;
+                cell.mediaPlaceholder.hidden = YES;
+            }
+        }];
+        if (!answered) self.mediaToken = token;
+    }
     NSMutableArray *footer = [NSMutableArray array];
     NSString *likes = [comment valueForKey:@"likesText"];
     if (likes.length) [footer addObject:[NSString stringWithFormat:L(@"%@ likes"), likes]];
@@ -666,7 +746,13 @@ static const CGFloat kRowThumbWidth = 136;
     self.authorLabel.frame = CGRectMake(x, 10, w, 16);
     CGFloat textHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:0];
     self.bodyLabel.frame = CGRectMake(x, 28, w, textHeight);
-    self.footerLabel.frame = CGRectMake(x, CGRectGetMaxY(self.bodyLabel.frame) + 4, w, 16);
+    CGFloat bottom = CGRectGetMaxY(self.bodyLabel.frame);
+    if (self.mediaURL.length) {
+        CGRect mediaFrame = CGRectMake(x, bottom + 4, MIN(160, MAX(0, w)), 100);
+        self.mediaPreview.frame = self.mediaPlaceholder.frame = mediaFrame;
+        bottom = CGRectGetMaxY(mediaFrame);
+    }
+    self.footerLabel.frame = CGRectMake(x, bottom + 4, w, 16);
 }
 
 @end

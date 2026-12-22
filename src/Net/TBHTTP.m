@@ -9,6 +9,7 @@ static const NSInteger TBMaxRedirects = 5;
 @interface TBHTTPTask ()
 @property (atomic, strong) TBHTTPRequest *request;
 @property (atomic) BOOL isCancelled;
+@property (nonatomic) NSUInteger maximumBytes;
 @end
 
 @implementation TBHTTPTask
@@ -37,11 +38,32 @@ static const NSInteger TBMaxRedirects = 5;
     r.readTimeout = 30;
     r.verifyTLS = [TBSettings verifyTLS];
     __weak TBHTTPRequest *weakRequest = r;
+    NSUInteger limit = task.maximumBytes;
+    NSMutableData *boundedBody = limit ? [NSMutableData data] : nil;
+    __block BOOL tooLarge = NO;
+    if (limit) {
+        r.onHeaders = ^(NSInteger status, NSDictionary *responseHeaders) {
+            if ([responseHeaders[@"content-length"] longLongValue] > (long long)limit) {
+                tooLarge = YES;
+                [weakRequest cancel];
+            }
+        };
+        r.onData = ^(NSData *chunk) {
+            if (tooLarge) return;
+            if (chunk.length > limit - boundedBody.length) {
+                tooLarge = YES;
+                [weakRequest cancel];
+                return;
+            }
+            [boundedBody appendData:chunk];
+        };
+    }
     r.onComplete = ^(NSError *error) {
         TBHTTPRequest *request = weakRequest;
         if (task.isCancelled) return;
         NSInteger status = request.statusCode;
         NSDictionary *responseHeaders = request.responseHeaders;
+        if (tooLarge) error = TBMakeError(TBErrorBadResponse, @"Image response exceeds the size limit.");
         if (!error && status >= 300 && status < 400 && status != 304 && hops < TBMaxRedirects) {
             NSString *location = responseHeaders[@"location"];
             NSURL *next = location.length ? [[NSURL URLWithString:location relativeToURL:url] absoluteURL] : nil;
@@ -71,7 +93,7 @@ static const NSInteger TBMaxRedirects = 5;
             });
             return;
         }
-        NSData *responseBody = request.responseBody;
+        NSData *responseBody = limit ? (tooLarge ? nil : boundedBody) : request.responseBody;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (task.isCancelled) return;
             if (completion) completion(error ? 0 : status, responseBody, responseHeaders, url, error);
@@ -93,7 +115,14 @@ static const NSInteger TBMaxRedirects = 5;
 + (TBHTTPTask *)request:(NSString *)method url:(NSString *)url headers:(NSDictionary *)headers body:(NSData *)body
                 retries:(NSInteger)retries completionWithURL:(TBHTTPURLCompletion)completion
 {
+    return [self request:method url:url headers:headers body:body retries:retries maximumBytes:0 completionWithURL:completion];
+}
+
++ (TBHTTPTask *)request:(NSString *)method url:(NSString *)url headers:(NSDictionary *)headers body:(NSData *)body
+                retries:(NSInteger)retries maximumBytes:(NSUInteger)maximumBytes completionWithURL:(TBHTTPURLCompletion)completion
+{
     TBHTTPTask *task = [[TBHTTPTask alloc] init];
+    task.maximumBytes = maximumBytes;
     NSURL *u = url.length ? [NSURL URLWithString:url] : nil;
     if (!u.host.length) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -109,6 +138,13 @@ static const NSInteger TBMaxRedirects = 5;
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completion:(TBHTTPCompletion)completion
 {
     return [self request:@"GET" url:url headers:headers body:nil retries:1 completion:completion];
+}
+
++ (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers maximumBytes:(NSUInteger)maximumBytes completion:(TBHTTPCompletion)completion
+{
+    return [self request:@"GET" url:url headers:headers body:nil retries:0 maximumBytes:maximumBytes completionWithURL:^(NSInteger status, NSData *data, NSDictionary *responseHeaders, NSURL *finalURL, NSError *error) {
+        if (completion) completion(status, data, responseHeaders, error);
+    }];
 }
 
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completionWithURL:(TBHTTPURLCompletion)completion

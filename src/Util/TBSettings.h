@@ -27,6 +27,10 @@ extern NSString * const TBQualityAuto;      // the player switches between what 
 + (void)setProgressiveOnly:(BOOL)value;
 + (float)playbackRate;              // the speed picked in the player (0.5-2), kept for the next videos; 1 = normal
 + (void)setPlaybackRate:(float)value;
++ (BOOL)centeredControls;
++ (void)setCenteredControls:(BOOL)value;
++ (BOOL)commentGIFsEnabled;
++ (void)setCommentGIFsEnabled:(BOOL)value;
 
 // Watch screen gestures
 + (BOOL)volumeBrightnessGesture;
