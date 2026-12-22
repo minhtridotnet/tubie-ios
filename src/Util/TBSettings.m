@@ -31,6 +31,12 @@ NSString * const TBQualityAuto = @"auto";
         @"autoplayNext": @NO,
         @"progressiveOnly": @NO,
         @"playbackRate": @1.0f,
+        @"volumeBrightnessGesture": @YES,
+        @"twoFingerTapGesture": @YES,
+        @"skipGesture": @YES,
+        @"skipSeconds": @10,
+        @"holdSpeedGesture": @YES,
+        @"pinchFullscreenGesture": @YES,
         @"sponsorBlock": @YES,
         @"sponsorBlockCategories": @[ @"sponsor", @"selfpromo", @"interaction", @"music_offtopic" ],   // (what the SponsorBlock extension skips by itself)
         @"captionsEnabled": @NO,
@@ -84,6 +90,25 @@ NSString * const TBQualityAuto = @"auto";
     return (rate >= 0.5f && rate <= 2.0f) ? rate : 1.0f;
 }
 + (void)setPlaybackRate:(float)value { [DEF setFloat:MAX(0.5f, MIN(2.0f, value)) forKey:@"playbackRate"]; [self notify]; }
+
+#pragma mark - Gestures
+
++ (BOOL)volumeBrightnessGesture { return [DEF boolForKey:@"volumeBrightnessGesture"]; }
++ (void)setVolumeBrightnessGesture:(BOOL)value { [DEF setBool:value forKey:@"volumeBrightnessGesture"]; [self notify]; }
++ (BOOL)twoFingerTapGesture { return [DEF boolForKey:@"twoFingerTapGesture"]; }
++ (void)setTwoFingerTapGesture:(BOOL)value { [DEF setBool:value forKey:@"twoFingerTapGesture"]; [self notify]; }
++ (BOOL)skipGesture { return [DEF boolForKey:@"skipGesture"]; }
++ (void)setSkipGesture:(BOOL)value { [DEF setBool:value forKey:@"skipGesture"]; [self notify]; }
++ (NSInteger)skipSeconds
+{
+    NSInteger seconds = [DEF integerForKey:@"skipSeconds"];
+    return seconds >= 1 && seconds <= 300 ? seconds : 10;
+}
++ (void)setSkipSeconds:(NSInteger)value { [DEF setInteger:MAX(1, MIN(300, value)) forKey:@"skipSeconds"]; [self notify]; }
++ (BOOL)holdSpeedGesture { return [DEF boolForKey:@"holdSpeedGesture"]; }
++ (void)setHoldSpeedGesture:(BOOL)value { [DEF setBool:value forKey:@"holdSpeedGesture"]; [self notify]; }
++ (BOOL)pinchFullscreenGesture { return [DEF boolForKey:@"pinchFullscreenGesture"]; }
++ (void)setPinchFullscreenGesture:(BOOL)value { [DEF setBool:value forKey:@"pinchFullscreenGesture"]; [self notify]; }
 
 #pragma mark - SponsorBlock
 

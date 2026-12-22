@@ -250,6 +250,13 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL holdingFast;          // a finger held on the picture: 2x until it lets go
 @property (nonatomic) BOOL speedMP4;             // iOS 6: the MP4 plays instead of the HLS rendition, for another speed
 @property (nonatomic, strong) TBHTTPTask *speedTask;   // fetching that MP4's address
+@property (nonatomic) float verifiedLegacyRate;
+@property (nonatomic) float rejectedLegacyRate;
+@property (nonatomic) BOOL speedLookupFailed;
+@property (nonatomic) NSTimeInterval rateProbeStarted;
+@property (nonatomic) double rateProbePosition;
+@property (nonatomic) NSUInteger rateProbeMisses;
+@property (nonatomic) BOOL handedOffPlayback;
 @property (nonatomic) NSInteger pendingSheet;    // 1 quality, 2 share, 3 rate
 @property (nonatomic, strong) NSArray *chapters;         // TBChapter, parsed from the description
 @property (nonatomic, strong) TBPlaybackSession *sessionToAdopt;   // set by initWithSession: before the view loads
@@ -278,7 +285,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         _video = session.video;
         _quality = session.quality ?: [TBSettings preferredQuality];
         _pendingSeek = -1;
-        _playbackRate = [TBSettings playbackRate];
+        _playbackRate = session.chosenRate > 0 ? session.chosenRate : [TBSettings playbackRate];
         _wantsToPlay = session.wantsToPlay;
         self.wantsFullScreenLayout = YES;
         _sessionToAdopt = session;
@@ -305,7 +312,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.chatButtonHidden = YES;
     self.playerView.isLive = NO;
     self.playerView.playing = YES;
-    self.playerView.advancedGesturesEnabled = YES;   // double-tap to skip, drag for brightness / volume
+    self.playerView.advancedGesturesEnabled = YES;
     [self.view addSubview:self.playerView];
 
     self.captionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -337,9 +344,11 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.view addSubview:self.tableView];
     [self applyTheme];
 
-    NSError *audioError = nil;
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&audioError];
-    [[AVAudioSession sharedInstance] setActive:YES error:NULL];
+    if (!self.sessionToAdopt) {
+        NSError *audioError = nil;
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&audioError];
+        [[AVAudioSession sharedInstance] setActive:YES error:NULL];
+    }
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(didEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -374,6 +383,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     [self becomeFirstResponder];
     [self restoreVideoSurface];
+    if (self.wantsToPlay && self.itemReady && !self.ended && self.player.rate < 0.01f) [self resumePlayback];
 }
 
 - (void)viewWillDisappear:(BOOL)animated
@@ -462,7 +472,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)themeChanged { [self applyTheme]; }
 - (void)libraryChanged { [self.tableView reloadData]; }
-- (void)settingsChanged { [self.tableView reloadData];[self updateIdleTimer]; }
+- (void)settingsChanged { [self.playerView reloadGestureSettings]; [self.tableView reloadData]; [self updateIdleTimer]; }
 
 - (void)imageLoaded:(NSNotification *)note
 {
@@ -591,6 +601,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.loadTask cancel];
     [self.speedTask cancel]; self.speedTask = nil;
     self.speedMP4 = NO;
+    self.verifiedLegacyRate = 0;
+    self.rejectedLegacyRate = 0;
+    self.speedLookupFailed = NO;
+    [self resetRateProbe];
     self.ended = NO;
     self.itemReady = NO;
     self.playerView.retryHandler = nil;
@@ -638,8 +652,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             if (resume > 10 && (info.lengthSeconds <= 0 || resume < info.lengthSeconds - 20)) s.pendingSeek = resume;
         }
         [s loadCaptions];
-        // On iOS 6, an HLS item can begin at 1× while the progressive
-        // rendition needed for the requested speed is being resolved.
+        // Use an already available progressive rendition for legacy speeds when needed.
         s.speedMP4 = source.progressiveURL.length && [s rateNeedsMP4:s.playbackRate];
         [s updateSpeedTitle];
         [s playSource];
@@ -672,7 +685,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     TBVariant *chosen = nil;
     NSString *title = nil;
     TBMediaProxy *proxy = [TBMediaProxy shared];
-    if (self.speedMP4 && !self.source.progressiveURL.length) self.speedMP4 = NO;
+    self.speedMP4 = self.source.progressiveURL.length && [self rateNeedsMP4:self.playbackRate];
     NSURL *url = [TBPlayback playerURLForSource:self.source quality:self.quality progressive:self.speedMP4 chosen:&chosen title:&title];
     if (!url) { [self failWithError:TBMakeError(TBErrorNetwork, L(@"The local video proxy could not start."))]; return; }
     self.currentVariant = chosen;
@@ -708,6 +721,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     [self detachItem];
     self.itemReady = NO;
+    self.holdingFast = NO;
+    self.verifiedLegacyRate = 0;
+    [self resetRateProbe];
+    [self updateSpeedTitle];
     // iOS 7 and newer: time stretching for a faster or slower video (TimeDomain on older 32-bit CPUs for instant rate
     // changes; Spectral on newer devices); iOS 6 has no choice here and keeps the voice's pitch by itself
 #pragma clang diagnostic push
@@ -742,7 +759,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 #pragma mark - Speed
 
-// iOS 6 can slow on-demand HLS in place. Faster playback on legacy systems can use the progressive MP4.
+// Legacy HLS sometimes accepts the requested rate but advances at 1x. Try it in place when
+// a progressive rendition is unavailable and verify progress before falling back to MP4.
 
 // YES when the item playing (or about to play) can run at this rate
 - (BOOL)itemTakesRate:(float)rate
@@ -750,14 +768,15 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (fabsf(rate - 1.0f) < 0.01f) return YES;
     if (self.source.isLive || self.video.isLive) return NO;
     if (TBModernIOS()) return YES;
-    return self.speedMP4 || !self.source.variants.count || (rate < 1.0f && TBIsIOS6());
+    return self.speedMP4 || ![self rateNeedsMP4:rate];
 }
 
 // YES when the chosen rate needs the MP4 instead of the HLS rendition (iOS 6)
 - (BOOL)rateNeedsMP4:(float)rate
 {
-    return !TBModernIOS() && fabsf(rate - 1.0f) > 0.01f && !(rate < 1.0f && TBIsIOS6()) &&
-        !self.source.isLive && self.source.variants.count > 0;
+    if (TBModernIOS() || self.source.isLive || !self.source.variants.count || fabsf(rate - 1.0f) < 0.01f) return NO;
+    if (rate < 1.0f) return !TBIsIOS6();
+    return self.source.progressiveURL.length || fabsf(self.rejectedLegacyRate - rate) < 0.01f;
 }
 
 // The chosen speed if the item can play it (else 1x, e.g. while the MP4 is still being fetched)
@@ -770,7 +789,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 // The speed the player should run at now: 2x while a finger is held on the picture, else the applied one
 - (float)effectiveRate
 {
-    if (self.holdingFast && [self itemTakesRate:2.0f]) return 2.0f;
+    if (self.holdingFast) return 2.0f;
     return [self appliedRate];
 }
 
@@ -793,14 +812,84 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)updateSpeedTitle
 {
     BOOL live = self.source ? self.source.isLive : self.video.isLive;
-    self.playerView.speedTitle = live ? @"" : [NSString stringWithFormat:@"%g×", [self appliedRate]];
+    float rate = [self appliedRate];
+    if (!TBModernIOS() && self.source.variants.count && !self.speedMP4 && rate > 1.0f &&
+        self.verifiedLegacyRate < rate - 0.01f) rate = 1.0f;
+    self.playerView.speedTitle = live ? @"" : [NSString stringWithFormat:@"%g×", rate];
+    TBWatchActionsCell *actions = (TBWatchActionsCell *)[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:TBWatchSectionInfo]];
+    if ([actions isKindOfClass:[TBWatchActionsCell class]]) {
+        [actions.buttons[3] setTitle:live ? L(@"Live") : self.playerView.speedTitle forState:UIControlStateNormal];
+    }
+}
+
+- (void)resetRateProbe
+{
+    self.rateProbeStarted = 0;
+    self.rateProbeMisses = 0;
+}
+
+- (void)checkLegacyRateAtPosition:(double)position
+{
+    float target = self.playbackRate;
+    if (TBModernIOS() || self.source.isLive || !self.source.variants.count || self.speedMP4 || target <= 1.0f ||
+        !self.itemReady || !self.wantsToPlay || self.ended || self.holdingFast || ![self itemTakesRate:target] ||
+        self.pendingSeek >= 0 || (self.inBackground && ![TBSettings backgroundAudio])) {
+        [self resetRateProbe];
+        return;
+    }
+    if (self.verifiedLegacyRate >= target - 0.01f && fabsf(self.player.rate - target) < 0.01f) return;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (!self.rateProbeStarted) {
+        self.rateProbeStarted = now;
+        self.rateProbePosition = position;
+        return;
+    }
+    NSTimeInterval elapsed = now - self.rateProbeStarted;
+    if (elapsed < 2.0) return;
+    double advance = position - self.rateProbePosition;
+    self.rateProbeStarted = now;
+    self.rateProbePosition = position;
+    // Ignore gaps in the timer and discontinuities such as seeks or skipped sponsor segments.
+    if (elapsed > 5 || advance < 0 || advance > target * elapsed + 1.0) {
+        self.rateProbeMisses = 0;
+        return;
+    }
+    double observed = advance / elapsed;
+    if (observed >= target - MAX(0.08, target * 0.08)) {
+        self.verifiedLegacyRate = MAX(self.verifiedLegacyRate, target);
+        [self resetRateProbe];
+        [self updateSpeedTitle];
+        return;
+    }
+    if ((self.item.playbackBufferEmpty || !self.item.playbackLikelyToKeepUp) && observed < 0.85) {
+        self.rateProbeMisses = 0;
+        return;
+    }
+    if (++self.rateProbeMisses < 2) return;
+    TBLog(@"Speed %g×: HLS advancing at %.2f×, trying MP4", target, observed);
+    [self rejectLegacyRate];
+}
+
+- (void)rejectLegacyRate
+{
+    self.verifiedLegacyRate = 0;
+    self.rejectedLegacyRate = self.playbackRate;
+    [self resetRateProbe];
+    [self applyRate];
+    if (self.speedLookupFailed) [self showSpeedUnavailable];
+    else [self switchSourceForRate];
+}
+
+- (void)showSpeedUnavailable
+{
+    [TBUtils alertWithTitle:L(@"Speed") message:L(@"This stream cannot play at that speed, and no MP4 could be loaded. Playback continues at 1×.")];
 }
 
 // iOS 6: moves between the HLS rendition and the MP4 when the chosen speed asks for the other one, at the same
 // position. YES when a switch started (the new item applies the speed once it is ready).
 - (BOOL)switchSourceForRate
 {
-    if (!self.source || !self.item || self.ended) return NO;
+    if (!self.source || !self.item || self.ended || self.playerView.retryHandler) return NO;
     BOOL wantMP4 = [self rateNeedsMP4:self.playbackRate];
     if (wantMP4 == self.speedMP4) return NO;
     double position = self.pendingSeek >= 0 ? self.pendingSeek : CMTimeGetSeconds(self.player.currentTime);
@@ -819,13 +908,14 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         [self playSource];
         return YES;
     }
+    [self applyRate]; // the rejected HLS rate must stop while the compatible MP4 resolves
     [self fetchProgressiveForSpeed];
     return YES;
 }
 
 - (void)fetchProgressiveForSpeed
 {
-    if (self.speedTask) return;
+    if (self.speedTask || self.speedLookupFailed) return;
     TBPlaybackSource *source = self.source;
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
@@ -836,9 +926,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         s.speedTask = nil;
         if (s.ended) return;
         if (!url.length) {
+            s.speedLookupFailed = YES;
             TBLog(@"Speed: no MP4 for %@ (%@), staying at 1×", videoId, error.localizedDescription);
             if ([s rateNeedsMP4:s.playbackRate]) {
-                [TBUtils alertWithTitle:L(@"Speed") message:L(@"This stream cannot play at that speed, and no MP4 could be loaded. Playback continues at 1×.")];
+                [s showSpeedUnavailable];
                 [s updateSpeedTitle];
             }
             return;
@@ -853,6 +944,11 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)choosePlaybackRate:(float)rate
 {
     if (!isfinite(rate) || rate < 0.5f || rate > 2.0f) return;
+    if (fabsf(rate - self.playbackRate) > 0.01f || self.speedLookupFailed) {
+        self.rejectedLegacyRate = 0;
+        self.speedLookupFailed = NO;
+        [self resetRateProbe];
+    }
     self.playbackRate = rate;
     [TBSettings setPlaybackRate:rate];
     [TBSettings save];
@@ -920,7 +1016,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.player = nil;
     self.source = nil;
     Class center = NSClassFromString(@"MPNowPlayingInfoCenter");
-    if (center) [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
+    if (center && !self.handedOffPlayback) [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
@@ -998,18 +1094,14 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.player pause];
     [self.playerView setBuffering:NO];
     self.playerView.playing = NO;
-    __weak TBWatchViewController *weakSelf = self;
-    self.playerView.retryHandler = ^{
-        TBWatchViewController *s = weakSelf;
-        [s playerViewDidTapPlayPause:s.playerView];
-    };
-    [self.playerView showMessage:nil retryTitle:L(@"Replay")];
+    [self showReplayControl];
     [TBSettings setResumePosition:0 forVideo:self.video.videoId];
     [[TBLibrary shared] updatePosition:0 forVideo:self.video.videoId];
     if (self.source.info) {
         [TBInnertube reportWatchtime:self.source.info position:self.source.info.lengthSeconds isPaused:YES isFinished:YES];
     }
     [self updateIdleTimer];
+    __weak TBWatchViewController *weakSelf = self;
     AVPlayerItem *finishedItem = self.item;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         TBWatchViewController *s = weakSelf;
@@ -1017,6 +1109,16 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         TBVideo *next = [s nextVideo];
         if (next) [s loadVideo:next];
     });
+}
+
+- (void)showReplayControl
+{
+    __weak TBWatchViewController *weakSelf = self;
+    self.playerView.retryHandler = ^{
+        TBWatchViewController *s = weakSelf;
+        [s playerViewDidTapPlayPause:s.playerView];
+    };
+    [self.playerView showMessage:nil retryTitle:L(@"Replay")];
 }
 
 - (TBVideo *)nextVideo
@@ -1064,9 +1166,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         self.pendingSeek = isfinite(position) ? position : 0;
         self.source.progressiveURL = nil;
         self.speedMP4 = NO;
-        self.playbackRate = 1.0f;
+        self.speedLookupFailed = YES;
         [self updateSpeedTitle];
         [self playSource];
+        if ([self rateNeedsMP4:self.playbackRate]) [self showSpeedUnavailable];
         return;
     }
     if (self.automaticReloads < TBMaxAutomaticReloads) {
@@ -1139,6 +1242,11 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)seekToSeconds:(NSTimeInterval)seconds
 {
+    if (!isfinite(seconds)) return;
+    seconds = MAX(0, seconds);
+    double duration = self.item ? CMTimeGetSeconds(self.item.duration) : self.video.lengthSeconds;
+    if (isfinite(duration) && duration > 0) seconds = MIN(seconds, duration);
+    [self resetRateProbe];
     if (!self.item) { self.pendingSeek = seconds; return; }
     if (self.ended && !self.source.isLive) {
         self.ended = NO;
@@ -1235,40 +1343,64 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.proxyGeneration = session.proxyGeneration;
     self.wantsToPlay = session.wantsToPlay;
     self.video = session.video;
+    self.pendingSeek = session.pendingSeek;
+    self.ended = session.ended;
+    self.verifiedLegacyRate = session.verifiedLegacyRate;
+    self.rejectedLegacyRate = session.rejectedLegacyRate;
+    self.speedLookupFailed = session.speedLookupFailed;
+    self.failedSelections = [NSMutableSet set];
 
     self.playerView.title = self.video.title ?: @"";
     self.playerView.subtitle = self.video.channelName ?: @"";
     self.playerView.isLive = NO;
     self.playerView.minimizeButtonHidden = NO;
-    self.playerView.qualityTitle = self.currentVariant ? [self.currentVariant title] : L(@"Auto");
     self.speedMP4 = session.speedMP4;
+    if (self.speedMP4 || !self.source.hasHLS) {
+        self.playerView.qualityTitle = self.source.progressiveHeight > 0 ? [NSString stringWithFormat:@"%ldp", (long)self.source.progressiveHeight] : L(@"Video");
+    } else self.playerView.qualityTitle = self.currentVariant ? [self.currentVariant title] : L(@"Auto");
     [self updateSpeedTitle];
 
     // the media proxy restarted while the bar floated: the old URLs are dead, so start over
     if ([TBMediaProxy shared].generation != self.proxyGeneration) {
+        self.pendingSeek = self.ended ? 0 : MAX(0, session.position);
         [self startWithVideo:self.video];
         return;
     }
 
     self.player = session.player;
-    self.playerView.player = self.player;
     self.item = self.player.currentItem;
     if (!self.item) {
         // the handed-over player somehow lost its item: reload the video from scratch
+        self.pendingSeek = self.ended ? 0 : MAX(0, session.position);
         [self startWithVideo:self.video];
         return;
     }
+    self.playerView.player = self.player;
+    [[TBMiniPlayer shared] finishExpansionOfSession:session];
     [self observeItem:self.item];
-    if (self.item.status == AVPlayerItemStatusFailed) {
+    self.lastProgressTime = [NSDate timeIntervalSinceReferenceDate];
+    self.lastPosition = -1;
+    self.playerView.playing = self.wantsToPlay;
+    self.playerView.controlsLocked = !self.wantsToPlay;
+    if (self.ended) {
+        self.itemReady = (self.item.status == AVPlayerItemStatusReadyToPlay);
+        [self.playerView setBuffering:NO];
+        [self showReplayControl];
+    } else if (self.item.status == AVPlayerItemStatusFailed) {
         [self handlePlaybackFailure:self.item.error];
     } else {
         self.itemReady = (self.item.status == AVPlayerItemStatusReadyToPlay);
         [self.playerView setBuffering:!self.itemReady];
+        if (self.itemReady) {
+            AVPlayerItem *item = self.item;
+            [self switchSourceForRate];
+            if (self.item == item && self.pendingSeek >= 0) {
+                [self.player seekToTime:CMTimeMakeWithSeconds(self.pendingSeek, 600)];
+                self.pendingSeek = -1;
+            }
+            if (self.item == item && self.wantsToPlay && fabsf(self.player.rate - [self effectiveRate]) > 0.01f) [self resumePlayback];
+        }
     }
-    self.lastProgressTime = [NSDate timeIntervalSinceReferenceDate];
-    self.lastPosition = -1;
-    self.playerView.playing = self.wantsToPlay;
-    if (self.wantsToPlay && self.player.rate < 0.01) [self resumePlayback];
 
     [self.tableView reloadData];
     [self loadInfo];
@@ -1281,6 +1413,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)minimizeToMiniPlayer
 {
     if (!self.player || !self.item || !self.source || self.source.isLive) return;
+    self.playerView.advancedGesturesEnabled = NO;
     [self rememberPosition];
     TBPlaybackSession *session = [[TBPlaybackSession alloc] init];
     session.player = self.player;
@@ -1291,20 +1424,39 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     session.quality = self.quality;
     session.currentVariant = self.currentVariant;
     session.position = CMTimeGetSeconds(self.player.currentTime);
+    if (!isfinite(session.position)) session.position = 0;
+    session.pendingSeek = self.pendingSeek;
+    if (self.pendingSeek >= 0) session.position = self.pendingSeek;
     session.wantsToPlay = self.wantsToPlay;
+    session.ended = self.ended;
     session.proxyGeneration = self.proxyGeneration;
     session.playbackRate = [self appliedRate];
+    if (self.wantsToPlay && self.player.rate > 0.01f) session.playbackRate = self.player.rate;
+    else if (!TBModernIOS() && self.source.hasHLS && !self.speedMP4 && session.playbackRate > 1.0f &&
+             self.verifiedLegacyRate < session.playbackRate - 0.01f) session.playbackRate = 1.0f;
+    session.chosenRate = self.playbackRate;
+    session.verifiedLegacyRate = self.verifiedLegacyRate;
+    session.rejectedLegacyRate = self.rejectedLegacyRate;
+    session.speedLookupFailed = self.speedLookupFailed;
     session.speedMP4 = self.speedMP4;
-    // stop observing but leave the player running; the mini bar adopts it
+    // Transfer observation and attach the new surface before releasing the old one.
     [self detachItem];
+    [TBMiniPlayer shared].onExpand = ^BOOL(TBPlaybackSession *s) {
+        UIViewController *presenter = [TBNavigator presenterFrom:nil];
+        if (!presenter || !presenter.view.window || presenter.isBeingPresented || presenter.isBeingDismissed || presenter.presentedViewController) return NO;
+        TBWatchViewController *watch = [[TBWatchViewController alloc] initWithSession:s];
+        [TBNavigator presentPlayer:watch from:presenter];
+        return YES;
+    };
+    [[TBMiniPlayer shared] showSession:session];
     self.playerView.player = nil;
     self.player = nil;
     self.source = nil;
-    [TBMiniPlayer shared].onExpand = ^(TBPlaybackSession *s) {
-        TBWatchViewController *watch = [[TBWatchViewController alloc] initWithSession:s];
-        [TBNavigator presentPlayer:watch from:nil];
-    };
-    [[TBMiniPlayer shared] showSession:session];
+    self.handedOffPlayback = YES;
+    self.wantsToPlay = NO;
+    [self teardownPlayback];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (session.wantsToPlay && session.player.rate < 0.01f) [session play];
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -1388,12 +1540,16 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             return;
         }
         if (!isfinite(duration) || duration <= 0) duration = self.video.lengthSeconds;
+        AVPlayerItem *item = self.item;
+        [self checkLegacyRateAtPosition:position];
+        if (self.item != item) return;
         if (duration > 0) [self.playerView setProgress:position / duration duration:duration position:position];
         // SponsorBlock: a segment that starts here is jumped over
         if (self.wantsToPlay && self.itemReady) {
             for (TBSponsorSegment *seg in self.sponsorSegments) {
                 if (position >= seg.start && position < seg.end - 0.5 && fabs(seg.end - self.lastSkippedEnd) > 0.1) {
                     self.lastSkippedEnd = seg.end;
+                    [self resetRateProbe];
                     [self.player seekToTime:CMTimeMakeWithSeconds(seg.end, 600)];
                     self.skipLabel.text = [NSString stringWithFormat:L(@"Skipped: %@"), [seg title]];
                     self.skipLabel.hidden = NO;
@@ -1421,6 +1577,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         TBLog(@"No progress for %.0f s, reloading", now - self.lastProgressTime);
         self.lastProgressTime = now;
         if (self.source.isLive) [self handlePlaybackFailure:TBMakeError(TBErrorNetwork, L(@"The stream could not be played. It may have ended, or the connection is too slow."))];
+        else if (!TBModernIOS() && self.source.hasHLS && !self.speedMP4 && self.playbackRate > 1.0f && [self itemTakesRate:self.playbackRate] && !self.holdingFast) {
+            [self rejectLegacyRate];
+        }
         else { [self.player pause]; [self resumePlayback]; }
     }
     if (self.source.isLive) self.playerView.statusText = self.info.viewsText ?: @"";
@@ -1456,6 +1615,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)didEnterBackground
 {
+    [self resetRateProbe];
     self.inBackground = YES;
     if (self.wantsToPlay && [TBSettings backgroundAudio] && !self.ended) {
         // without a picture to draw the sound goes on; with the layer attached iOS pauses the player
@@ -1528,6 +1688,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     if (self.wantsToPlay) {
         self.wantsToPlay = NO;
+        [self resetRateProbe];
         [self.player pause];
         self.pausedAt = [NSDate timeIntervalSinceReferenceDate];
         self.playerView.playing = NO;
@@ -1552,7 +1713,6 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)playerViewDidTapMinimize:(TBPlayerView *)view
 {
-    if (self.fullscreen) [self playerViewDidTapFullscreen:view];
     [self minimizeToMiniPlayer];
 }
 
@@ -1588,16 +1748,22 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (!holding) {
         if (!self.holdingFast) return NO;
         self.holdingFast = NO;
+        [self resetRateProbe];
         [self applyRate];
         return YES;
     }
-    // only a video that is playing speeds up (a paused, loading or finished one, and live streams, ignore the hold;
-    // so does an HLS rendition on iOS 6 - switching to the MP4 for a hold would take
-    // longer than most holds last)
-    if (self.source.isLive || !self.wantsToPlay || !self.itemReady || self.ended) return NO;
-    if (![self itemTakesRate:2.0f]) return NO;
+    // A hold uses the current ready rendition. Do not retry a rejected legacy HLS rate or
+    // initiate a network lookup or item replacement for a transient gesture.
+    if (self.source.isLive || !self.wantsToPlay || !self.itemReady || self.ended || self.player.rate < 0.01f) return NO;
+    if (!TBModernIOS() && self.source.hasHLS && !self.speedMP4 && self.rejectedLegacyRate > 1.0f) return NO;
     self.holdingFast = YES;
+    [self resetRateProbe];
     [self applyRate];
+    if (self.player.rate < 1.99f) {
+        self.holdingFast = NO;
+        [self applyRate];
+        return NO;
+    }
     return YES;
 }
 
@@ -1648,6 +1814,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         NSString *quality = buttonIndex == 0 ? TBQualityAuto : [self.source.variants[(NSUInteger)(buttonIndex - 1)] qualityKey];
         if ([quality isEqualToString:self.quality] && !self.speedMP4) return;
         self.quality = quality;
+        self.verifiedLegacyRate = 0;
+        self.rejectedLegacyRate = 0;
+        self.speedLookupFailed = NO;
         [TBSettings setPreferredQuality:quality];
         if (self.speedMP4) {
             // The selected HLS quality replaces the MP4 used for this speed.
@@ -1877,7 +2046,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             else if ([self.rating isEqualToString:@"dislike"]) rating = [NSString stringWithFormat:@"%@ ✓ %@", L(@"Dislike"), dislikes ?: @""];
             BOOL later = [[TBLibrary shared] isInWatchLater:self.video.videoId];
             NSArray *titles = @[ rating, later ? L(@"✓ Later") : L(@"Watch later"), self.captionTrack ? L(@"CC ✓") : L(@"CC"),
-                                 self.source.isLive ? L(@"Live") : [NSString stringWithFormat:@"%g×", self.playbackRate] ];
+                                 (self.source.isLive || self.video.isLive) ? L(@"Live") : (self.playerView.speedTitle.length ? self.playerView.speedTitle : @"1×") ];
             for (NSUInteger i = 0; i < titles.count; i++) {
                 UIButton *b = cell.buttons[i];
                 [b setTitle:titles[i] forState:UIControlStateNormal];

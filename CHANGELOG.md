@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.9
+
+- Try faster on-demand playback on iOS 5–6, verify that the stream advances at the requested speed, and search for a compatible MP4 with the original audio when needed.
+- Keep playback continuous during mini player transitions and allow touches outside the floating bar to reach the app.
+- Fix legacy system volume gestures and limit volume and brightness swipes to fullscreen.
+- Add pinch/spread fullscreen controls, two-finger play/pause, and configurable gesture switches and skip duration.
+
 ## 0.5.8
 
 - Show Replay when a video finishes, clear the buffering spinner, and resolve the on-demand recording of an ended live stream with a bounded retry while it is being processed.

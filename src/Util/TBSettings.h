@@ -28,6 +28,20 @@ extern NSString * const TBQualityAuto;      // the player switches between what 
 + (float)playbackRate;              // the speed picked in the player (0.5-2), kept for the next videos; 1 = normal
 + (void)setPlaybackRate:(float)value;
 
+// Watch screen gestures
++ (BOOL)volumeBrightnessGesture;
++ (void)setVolumeBrightnessGesture:(BOOL)value;
++ (BOOL)twoFingerTapGesture;
++ (void)setTwoFingerTapGesture:(BOOL)value;
++ (BOOL)skipGesture;
++ (void)setSkipGesture:(BOOL)value;
++ (NSInteger)skipSeconds;
++ (void)setSkipSeconds:(NSInteger)value;
++ (BOOL)holdSpeedGesture;
++ (void)setHoldSpeedGesture:(BOOL)value;
++ (BOOL)pinchFullscreenGesture;
++ (void)setPinchFullscreenGesture:(BOOL)value;
+
 // SponsorBlock
 + (BOOL)sponsorBlock;
 + (void)setSponsorBlock:(BOOL)value;

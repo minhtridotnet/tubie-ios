@@ -229,6 +229,46 @@ int main(void)
         }];
         while (pending.count) Deliver();
         NSCAssert(completions == 1 && !outer.cancelBlock, @"An unavailable recording completes and releases its request");
+
+        Reset();
+        TBPlayerInfo *unknownMP4 = Info(@"https://media.example/unknown.mp4", nil);
+        TBPlayerInfo *originalMP4 = Info(@"https://media.example/original.mp4", nil);
+        originalMP4.progressiveAudioRank = TBAudioOriginal;
+        playerInfos[clients[0]] = unknownMP4;
+        playerInfos[clients[1]] = originalMP4;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:YES mp4Only:YES forceResolver:NO live:NO excluding:nil recordingOnly:NO minimumAudioRank:TBAudioOriginal completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && source.audioRank == TBAudioOriginal && [source.progressiveURL hasSuffix:@"/original.mp4"], @"A speed lookup must continue past unknown audio to the original track");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 3, @"Only probe the original-audio candidate");
+
+        Reset();
+        TBPlayerInfo *rankedMP4 = Info(@"https://media.example/default.mp4", nil);
+        TBProgressiveFormat *defaultTrack = [[TBProgressiveFormat alloc] init];
+        defaultTrack.url = rankedMP4.progressiveURL; defaultTrack.audioRank = TBAudioDefault;
+        TBProgressiveFormat *originalTrack = [[TBProgressiveFormat alloc] init];
+        originalTrack.url = @"https://media.example/original.mp4"; originalTrack.audioRank = TBAudioOriginal;
+        rankedMP4.progressiveCandidates = @[defaultTrack, originalTrack];
+        playerInfos[clients[0]] = rankedMP4;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:YES mp4Only:YES forceResolver:NO live:NO excluding:nil recordingOnly:NO minimumAudioRank:TBAudioOriginal completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && [source.progressiveURL hasSuffix:@"/original.mp4"], @"Check the next format within the same client");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 2, @"Skip lower-ranked formats before the HEAD request");
+
+        Reset();
+        resolverReply = @{@"id": @"test", @"playUrl": @"https://media.example/dub.mp4", @"playAudioRank": @(-1)};
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:@[] resolverURL:@"http://resolver.example/resolve" preferProgressive:YES mp4Only:YES forceResolver:YES live:NO excluding:nil recordingOnly:NO minimumAudioRank:TBAudioOriginal completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!source && error, @"A resolver cannot silently replace original audio with a dub for speed");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && !outer.cancelBlock, @"Unavailable original MP4 releases the lookup");
         NSLog(@"Playback request lifetime, fallback, and cancellation fixtures passed");
     }
     return 0;

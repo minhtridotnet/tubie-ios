@@ -11,7 +11,7 @@
 - (void)playerViewDidTapFullscreen:(TBPlayerView *)view;
 - (void)playerViewDidTapChannel:(TBPlayerView *)view;
 - (void)playerView:(TBPlayerView *)view didSeekToFraction:(double)fraction;    // videos and clips
-- (void)playerView:(TBPlayerView *)view didSkipSeconds:(double)seconds;        // -10 / +10
+- (void)playerView:(TBPlayerView *)view didSkipSeconds:(double)seconds;
 - (void)playerViewDidTapGoLive:(TBPlayerView *)view;                            // live: back to the live edge
 @optional
 - (void)playerViewDidTapMinimize:(TBPlayerView *)view;                          // shrink to the floating mini player
@@ -54,9 +54,10 @@
 @property (nonatomic) CGFloat topInset;              // room for the status bar (the notch on iOS 11+)
 @property (nonatomic) UIEdgeInsets safeInsets;       // the home indicator (bottom) and the notch sides (left/right) on iOS 11+; top is unused
 
-// Double-tap to skip, a vertical drag for brightness (left) / volume (right), a finger held on the picture for 2x.
+// Watch-screen gestures. Fullscreen enables vertical brightness / volume drags.
 // Off by default (shorts keep their own swipe); the watch screen turns it on.
 @property (nonatomic) BOOL advancedGesturesEnabled;
+- (void)reloadGestureSettings;
 @property (nonatomic) BOOL minimizeButtonHidden;     // the watch screen hides it for live streams
 
 // The chapters' boundaries as fractions of the duration (0..1) and their titles; nil clears them

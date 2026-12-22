@@ -8,6 +8,7 @@
 #import "TBCommon.h"
 #import "TBInnertube.h"
 #import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 
 @implementation TBPlaybackSession
 - (void)play
@@ -30,12 +31,14 @@
 
 // The floating window: taps on empty space fall through to the app underneath
 @interface TBMiniWindow : UIWindow
+@property (nonatomic, weak) UIView *interactiveBar;
 @end
 @implementation TBMiniWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
     UIView *hit = [super hitTest:point withEvent:event];
-    return hit == self ? nil : hit;
+    UIView *bar = self.interactiveBar;
+    return bar && (hit == bar || [hit isDescendantOfView:bar]) ? hit : nil;
 }
 @end
 
@@ -53,6 +56,7 @@
 @property (nonatomic, strong) TBPlaybackSession *session;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic) NSInteger ticks;
+@property (nonatomic) BOOL expanding;
 @end
 
 @implementation TBMiniPlayer
@@ -90,6 +94,7 @@
     self.bar.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
     self.bar.clipsToBounds = YES;
     [self.container addSubview:self.bar];
+    self.window.interactiveBar = self.bar;
 
     self.hairline = [[UIView alloc] initWithFrame:CGRectZero];
     self.hairline.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
@@ -180,11 +185,13 @@
     if (!session.player) return;
     if (_active) [self dismiss];
     self.session = session;
+    self.expanding = NO;
     [self buildIfNeeded];
-    [self videoLayer].player = session.player;
     self.titleLabel.text = session.video.title ?: @"";
     self.window.hidden = NO;
+    if (self.window.isKeyWindow) [[UIApplication sharedApplication].delegate.window makeKeyWindow];
     [self layoutForOrientation];
+    [self videoLayer].player = session.player;
     [self updatePlayPauseIcon];
     [self startTimer];
     [self observe];
@@ -192,22 +199,16 @@
     if (session.wantsToPlay && session.player.rate < 0.01) [session play];
 }
 
-- (TBPlaybackSession *)detachSession
+- (void)finishExpansionOfSession:(TBPlaybackSession *)session
 {
-    TBPlaybackSession *s = self.session;
-    if (s.player) {
-        double pos = CMTimeGetSeconds(s.player.currentTime);
-        if (!isnan(pos)) s.position = pos;
-        s.wantsToPlay = s.player.rate > 0.01;
-    }
-    [self savePosition];
+    if (session != self.session) return;
     [self stopTimer];
     [self unobserve];
     [self videoLayer].player = nil;
     self.window.hidden = YES;
     self.session = nil;
+    self.expanding = NO;
     _active = NO;
-    return s;   // the player keeps running; the caller reattaches it to a new screen
 }
 
 - (void)dismiss
@@ -215,12 +216,14 @@
     if (self.session) {
         [self savePosition];
         [self.session.player pause];
+        if (NSClassFromString(@"MPNowPlayingInfoCenter")) [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
     }
     [self stopTimer];
     [self unobserve];
     [self videoLayer].player = nil;
     self.window.hidden = YES;
     self.session = nil;
+    self.expanding = NO;
     _active = NO;
 }
 
@@ -229,26 +232,41 @@
 - (void)playPauseTapped
 {
     AVPlayer *p = self.session.player;
-    if (!p) return;
-    if (p.rate > 0.01) { [p pause]; self.session.wantsToPlay = NO; }
-    else { [self.session play]; self.session.wantsToPlay = YES; }
+    if (!p || self.expanding) return;
+    if (self.session.wantsToPlay) { self.session.wantsToPlay = NO; [p pause]; }
+    else {
+        if (self.session.ended) {
+            self.session.ended = NO;
+            [p seekToTime:kCMTimeZero];
+        }
+        self.session.wantsToPlay = YES;
+        [self.session play];
+    }
     [self updatePlayPauseIcon];
 }
 
-- (void)closeTapped { [self dismiss]; }
+- (void)closeTapped { if (!self.expanding) [self dismiss]; }
 
 - (void)expandTapped
 {
-    if (!self.session) return;
-    void (^expand)(TBPlaybackSession *) = self.onExpand;
-    TBPlaybackSession *s = [self detachSession];
-    if (expand) expand(s);
-    else [s.player pause];
+    if (!self.session || self.expanding || !self.onExpand) return;
+    TBPlaybackSession *s = self.session;
+    double position = CMTimeGetSeconds(s.player.currentTime);
+    if (isfinite(position) && s.pendingSeek < 0 && s.player.currentItem.status != AVPlayerItemStatusFailed) s.position = position;
+    [self savePosition];
+    self.expanding = YES;
+    if (!self.onExpand(s)) { self.expanding = NO; return; }
+    // If UIKit declined the presentation during another transition, let the user tap again.
+    __weak TBMiniPlayer *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        TBMiniPlayer *mini = weakSelf;
+        if (mini.session == s) mini.expanding = NO;
+    });
 }
 
 - (void)updatePlayPauseIcon
 {
-    BOOL playing = self.session.player.rate > 0.01;
+    BOOL playing = self.session.wantsToPlay;
     [self.playButton setImage:playing ? [[TBTheme shared] pauseIcon] : [[TBTheme shared] playIcon] forState:UIControlStateNormal];
     self.playButton.accessibilityLabel = playing ? L(@"Pause") : L(@"Play");
 }
@@ -266,6 +284,22 @@
 
 - (void)tick
 {
+    TBPlaybackSession *session = self.session;
+    AVPlayer *player = session.player;
+    AVPlayerItem *item = player.currentItem;
+    if (item.status == AVPlayerItemStatusReadyToPlay && session.pendingSeek >= 0) {
+        [player seekToTime:CMTimeMakeWithSeconds(session.pendingSeek, 600)];
+        session.pendingSeek = -1;
+    }
+    float rate = session.playbackRate > 0.01f ? session.playbackRate : 1.0f;
+    BOOL rateSupported = TBModernIOS() || session.speedMP4 || !session.source.hasHLS || rate <= 1.0f ||
+        session.verifiedLegacyRate >= rate - 0.01f;
+    BOOL needsResume = player.rate < 0.01f || (rateSupported && fabsf(player.rate - rate) > 0.01f);
+    if (session.wantsToPlay && needsResume && item.status == AVPlayerItemStatusReadyToPlay &&
+        (item.playbackLikelyToKeepUp || !item.playbackBufferEmpty) &&
+        ([UIApplication sharedApplication].applicationState == UIApplicationStateActive || [TBSettings backgroundAudio])) {
+        [session play];
+    }
     [self updatePlayPauseIcon];
     self.ticks++;
     if (self.ticks % 30 == 0) [self savePosition];   // ~15 s
@@ -275,13 +309,14 @@
 {
     AVPlayer *p = self.session.player;
     NSString *videoId = self.session.video.videoId;
-    if (!p || !videoId.length || self.session.source.isLive) return;
+    if (!p || !videoId.length || self.session.source.isLive || self.session.ended || self.session.pendingSeek >= 0) return;
     double pos = CMTimeGetSeconds(p.currentTime);
-    if (pos > 0 && !isnan(pos)) {
+    if (pos > 0 && isfinite(pos)) {
+        self.session.position = pos;
         [TBSettings setResumePosition:pos forVideo:videoId];
         [[TBLibrary shared] updatePosition:pos forVideo:videoId];
         if (self.session.source.info) {
-            [TBInnertube reportWatchtime:self.session.source.info position:pos isPaused:(p.rate < 0.01) isFinished:NO];
+            [TBInnertube reportWatchtime:self.session.source.info position:pos isPaused:!self.session.wantsToPlay isFinished:NO];
         }
     }
 }
@@ -303,6 +338,11 @@
 
 - (void)itemEnded:(NSNotification *)note
 {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self itemEnded:note]; });
+        return;
+    }
+    if (note.object != self.session.player.currentItem) return;
     NSString *videoId = self.session.video.videoId;
     if (videoId.length) {
         [TBSettings setResumePosition:0 forVideo:videoId];
@@ -312,6 +352,8 @@
             [TBInnertube reportWatchtime:self.session.source.info position:dur isPaused:YES isFinished:YES];
         }
     }
+    self.session.ended = YES;
+    self.session.wantsToPlay = NO;
     [self dismiss];
 }
 
@@ -319,14 +361,14 @@
 {
     AVPlayer *p = self.session.player;
     if (!p) return;
-    if (p.rate > 0.01 && [TBSettings backgroundAudio]) {
+    if (self.session.wantsToPlay && [TBSettings backgroundAudio]) {
         [self videoLayer].player = nil;   // without a layer iOS lets the sound carry on
         __weak TBMiniPlayer *weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             TBMiniPlayer *s = weakSelf;
             if (s.session.wantsToPlay && s.session.player.rate < 0.01) [s.session play];
         });
-    } else if (p.rate > 0.01) {
+    } else if (self.session.wantsToPlay) {
         [p pause];
     }
     [self savePosition];

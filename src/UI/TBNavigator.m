@@ -15,7 +15,7 @@
 
 + (UIViewController *)presenterFrom:(UIViewController *)controller
 {
-    UIViewController *top = controller ?: [UIApplication sharedApplication].keyWindow.rootViewController;
+    UIViewController *top = controller ?: [UIApplication sharedApplication].delegate.window.rootViewController;
     while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) top = top.presentedViewController;
     return top;
 }

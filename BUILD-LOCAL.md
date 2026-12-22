@@ -30,7 +30,7 @@ used in a GitHub repository with Actions enabled.
 
 The first release of this fork is 0.5.8. Both package targets use
 `com.minhtridotnet.tubie` and produce a `.deb` in `packages/`. The GitHub
-workflow additionally creates `Tubie-0.5.8.ipa` and `Tubie-0.5.8-arm64.ipa`.
+workflow additionally creates `Tubie-0.5.9.ipa` and `Tubie-0.5.9-arm64.ipa` for the current release.
 
 ## Service configuration
 

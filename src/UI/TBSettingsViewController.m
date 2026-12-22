@@ -17,6 +17,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     TBSectionAccount = 0,
     TBSectionAppearance,
     TBSectionPlayback,
+    TBSectionGestures,
     TBSectionSponsorBlock,
     TBSectionCaptions,
     TBSectionContent,
@@ -170,6 +171,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     switch ((TBSettingsSection)section) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn] ? 2 : 3;   // (signed out: sign in, client id, client secret)
         case TBSectionPlayback: return 5;
+        case TBSectionGestures: return 6;
         case TBSectionSponsorBlock: return 2;
         case TBSectionCaptions: return 2;
         case TBSectionContent: return 2;
@@ -192,6 +194,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     switch ((TBSettingsSection)section) {
         case TBSectionAccount: return L(@"Account");
         case TBSectionPlayback: return L(@"Playback");
+        case TBSectionGestures: return L(@"Gestures");
         case TBSectionSponsorBlock: return @"SponsorBlock";
         case TBSectionCaptions: return L(@"Captions");
         case TBSectionContent: return L(@"Content");
@@ -210,6 +213,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             ? L(@"Subscriptions and likes are linked to the account. The watch history and \"watch later\" stay on this device: YouTube's API does not offer them.")
             : L(@"Sign in by scanning the QR code with your phone or entering the code at youtube.com/activate. You can also specify a custom Google OAuth client ID and secret if desired.");
         case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\". \"MP4 only\" plays the plain 360p file instead of the adaptive stream.");
+        case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
         case TBSectionContent: return L(@"The language of titles and the region of the explore pages, as YouTube offers them.");
         case TBSectionPrivacy: return L(@"Nothing is sent to Google beyond the requests of a visitor without an account. The history stays on this device. Dislike counts come from returnyoutubedislike.com.");
@@ -282,6 +286,21 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
             break;
+        case TBSectionGestures: {
+            NSArray *titles = @[L(@"Volume / brightness"), L(@"Two-finger play/pause"), L(@"Double-tap skip"),
+                                L(@"Skip duration"), L(@"Hold for 2×"), L(@"Pinch / spread fullscreen")];
+            cell.textLabel.text = titles[(NSUInteger)row];
+            if (row == 3) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:L(@"%ld seconds"), (long)[TBSettings skipSeconds]];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            } else {
+                NSArray *enabled = @[@([TBSettings volumeBrightnessGesture]), @([TBSettings twoFingerTapGesture]),
+                                     @([TBSettings skipGesture]), @NO, @([TBSettings holdSpeedGesture]), @([TBSettings pinchFullscreenGesture])];
+                cell.accessoryView = [self switchOn:[enabled[(NSUInteger)row] boolValue] tag:tag];
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            }
+            break;
+        }
         case TBSectionSponsorBlock:
             if (row == 0) {
                 cell.textLabel.text = L(@"Skip marked parts");
@@ -416,6 +435,17 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         [self.tableView reloadData];
     } else if (alertView.tag == 72) {
         if (buttonIndex != alertView.cancelButtonIndex) [[TBAccount shared] signOut];
+    } else if (alertView.tag == 74 && buttonIndex != alertView.cancelButtonIndex) {
+        NSString *text = [[alertView textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSScanner *scanner = [NSScanner scannerWithString:text ?: @""];
+        NSInteger seconds = 0;
+        if ([scanner scanInteger:&seconds] && [scanner isAtEnd] && seconds >= 1 && seconds <= 300) {
+            [TBSettings setSkipSeconds:seconds];
+            [TBSettings save];
+            [self.tableView reloadData];
+        } else {
+            [TBUtils alertWithTitle:L(@"Skip duration") message:L(@"Enter a whole number from 1 to 300 seconds.")];
+        }
     }
 }
 
@@ -428,6 +458,11 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     else if (sec == TBSectionPlayback && row == 2) [TBSettings setBackgroundAudio:sw.on];
     else if (sec == TBSectionPlayback && row == 3) [TBSettings setKeepScreenOn:sw.on];
     else if (sec == TBSectionPlayback && row == 4) [TBSettings setProgressiveOnly:sw.on];
+    else if (sec == TBSectionGestures && row == 0) [TBSettings setVolumeBrightnessGesture:sw.on];
+    else if (sec == TBSectionGestures && row == 1) [TBSettings setTwoFingerTapGesture:sw.on];
+    else if (sec == TBSectionGestures && row == 2) [TBSettings setSkipGesture:sw.on];
+    else if (sec == TBSectionGestures && row == 4) [TBSettings setHoldSpeedGesture:sw.on];
+    else if (sec == TBSectionGestures && row == 5) [TBSettings setPinchFullscreenGesture:sw.on];
     else if (sec == TBSectionSponsorBlock && row == 0) [TBSettings setSponsorBlock:sw.on];
     else if (sec == TBSectionCaptions && row == 0) [TBSettings setCaptionsEnabled:sw.on];
     else if (sec == TBSectionPrivacy && row == 0) [TBSettings setKeepHistory:sw.on];
@@ -487,6 +522,15 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         NSMutableArray *titles = [NSMutableArray array];
         for (NSString *k in keys) [titles addObject:[TBSettingsViewController qualityTitle:k]];
         [self pushChoiceWithTitle:L(@"Quality") keys:keys titles:titles selected:[TBSettings preferredQuality] completion:^(NSString *key) { [TBSettings setPreferredQuality:key]; }];
+    } else if (sec == TBSectionGestures && row == 3) {
+        UIAlertView *alert = [[RetroAlertView alloc] initWithTitle:L(@"Skip duration") message:L(@"Enter a whole number from 1 to 300 seconds.") delegate:self
+                                                cancelButtonTitle:L(@"Cancel") otherButtonTitles:L(@"OK"), nil];
+        alert.alertViewStyle = UIAlertViewStylePlainTextInput;
+        UITextField *field = [alert textFieldAtIndex:0];
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = [NSString stringWithFormat:@"%ld", (long)[TBSettings skipSeconds]];
+        alert.tag = 74;
+        [alert show];
     } else if (sec == TBSectionSponsorBlock && row == 1) {
         TBMultiChoiceViewController *vc = [[TBMultiChoiceViewController alloc] init];
         vc.title = L(@"Categories");

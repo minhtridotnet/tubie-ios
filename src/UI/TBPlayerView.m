@@ -2,6 +2,8 @@
 #import "TBTheme.h"
 #import "TBUtils.h"
 #import "TBCommon.h"
+#import "TBSettings.h"
+#import "TBModern.h"
 #import <MediaPlayer/MediaPlayer.h>
 
 static const NSTimeInterval TBControlsHideDelay = 4.0;
@@ -48,6 +50,8 @@ static const CGFloat TBBarHeight = 44;
 @property (nonatomic, strong) UILabel *hudLabel;
 @property (nonatomic, strong) UITapGestureRecognizer *singleTap;
 @property (nonatomic, strong) UITapGestureRecognizer *doubleTap;
+@property (nonatomic, strong) UITapGestureRecognizer *twoFingerTap;
+@property (nonatomic, strong) UIPinchGestureRecognizer *pinch;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
 @property (nonatomic, strong) UILongPressGestureRecognizer *hold;
 @property (nonatomic) BOOL holdActive;               // a finger is held on the picture and the video runs at 2x
@@ -225,12 +229,25 @@ static const CGFloat TBBarHeight = 44;
         [self insertSubview:_volumeView atIndex:0];
 
         _singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+        _singleTap.delegate = self;
         [self addGestureRecognizer:_singleTap];
         _doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapped:)];
         _doubleTap.numberOfTapsRequired = 2;
+        _doubleTap.delegate = self;
         _doubleTap.enabled = NO;
         [self addGestureRecognizer:_doubleTap];
         [_singleTap requireGestureRecognizerToFail:_doubleTap];
+        _twoFingerTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(twoFingerTapped:)];
+        _twoFingerTap.numberOfTouchesRequired = 2;
+        _twoFingerTap.delegate = self;
+        _twoFingerTap.enabled = NO;
+        [self addGestureRecognizer:_twoFingerTap];
+        [_singleTap requireGestureRecognizerToFail:_twoFingerTap];
+        [_doubleTap requireGestureRecognizerToFail:_twoFingerTap];
+        _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinched:)];
+        _pinch.delegate = self;
+        _pinch.enabled = NO;
+        [self addGestureRecognizer:_pinch];
         _pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
         _pan.delegate = self;
         _pan.enabled = NO;
@@ -284,6 +301,7 @@ static const CGFloat TBBarHeight = 44;
 - (void)setPlaying:(BOOL)playing
 {
     _playing = playing;
+    if (!playing) [self endHold];
     [self.playButton setImage:playing ? [[TBTheme shared] pauseIcon] : [[TBTheme shared] playIcon] forState:UIControlStateNormal];
     self.playButton.accessibilityLabel = playing ? L(@"Pause") : L(@"Play");
 }
@@ -293,6 +311,7 @@ static const CGFloat TBBarHeight = 44;
     _fullscreen = fullscreen;
     [self.fullscreenButton setImage:[[TBTheme shared] fullscreenIconEnter:!fullscreen] forState:UIControlStateNormal];
     self.fullscreenButton.accessibilityLabel = fullscreen ? L(@"Exit full screen") : L(@"Full screen");
+    [self reloadGestureSettings];
 }
 
 - (void)setChatVisible:(BOOL)chatVisible
@@ -343,6 +362,7 @@ static const CGFloat TBBarHeight = 44;
     self.backButton.hidden = self.isLive;
     self.forwardButton.hidden = self.isLive;
     self.chatButton.hidden = self.chatButtonHidden;
+    [self reloadGestureSettings];
     [self setNeedsLayout];
 }
 
@@ -435,8 +455,8 @@ static const CGFloat TBBarHeight = 44;
 - (void)fullscreenTapped { [self.delegate playerViewDidTapFullscreen:self]; [self showControls:YES animated:NO]; }
 - (void)channelTapped { [self.delegate playerViewDidTapChannel:self]; }
 - (void)liveTapped { [self.delegate playerViewDidTapGoLive:self]; [self showControls:YES animated:NO]; }
-- (void)backTapped { [self.delegate playerView:self didSkipSeconds:-10]; [self showControls:YES animated:NO]; }
-- (void)forwardTapped { [self.delegate playerView:self didSkipSeconds:10]; [self showControls:YES animated:NO]; }
+- (void)backTapped { [self.delegate playerView:self didSkipSeconds:-[TBSettings skipSeconds]]; [self showControls:YES animated:NO]; }
+- (void)forwardTapped { [self.delegate playerView:self didSkipSeconds:[TBSettings skipSeconds]]; [self showControls:YES animated:NO]; }
 - (void)retryTapped { if (self.retryHandler) self.retryHandler(); }
 
 - (void)sliderTouchDown
@@ -526,10 +546,26 @@ static const CGFloat TBBarHeight = 44;
 - (void)setAdvancedGesturesEnabled:(BOOL)advancedGesturesEnabled
 {
     _advancedGesturesEnabled = advancedGesturesEnabled;
-    self.doubleTap.enabled = advancedGesturesEnabled;
-    self.pan.enabled = advancedGesturesEnabled;
-    self.hold.enabled = advancedGesturesEnabled;
-    if (!advancedGesturesEnabled) [self endHold];
+    [self reloadGestureSettings];
+}
+
+- (void)reloadGestureSettings
+{
+    BOOL enabled = self.advancedGesturesEnabled;
+    self.doubleTap.enabled = enabled && !self.isLive && [TBSettings skipGesture];
+    self.twoFingerTap.enabled = enabled && [TBSettings twoFingerTapGesture];
+    self.pinch.enabled = enabled && [TBSettings pinchFullscreenGesture];
+    self.pan.enabled = enabled && self.fullscreen && [TBSettings volumeBrightnessGesture];
+    self.hold.enabled = enabled && !self.isLive && [TBSettings holdSpeedGesture];
+    if (!self.hold.enabled) [self endHold];
+    if (!self.pan.enabled && self.panActive) {
+        self.panActive = NO;
+        self.panIgnore = NO;
+        [self hideHUDAfterDelay];
+    }
+    NSInteger seconds = [TBSettings skipSeconds];
+    self.backButton.accessibilityLabel = [NSString stringWithFormat:L(@"Back %ld seconds"), (long)seconds];
+    self.forwardButton.accessibilityLabel = [NSString stringWithFormat:L(@"Forward %ld seconds"), (long)seconds];
 }
 
 // A finger held still on the picture: 2x while it stays, the chosen speed again when it lets go (as on YouTube)
@@ -563,31 +599,43 @@ static const CGFloat TBBarHeight = 44;
 
 - (void)doubleTapped:(UITapGestureRecognizer *)gesture
 {
-    if (!self.advancedGesturesEnabled || self.isLive) return;
+    if (!self.doubleTap.enabled || self.isLive) return;
     CGPoint p = [gesture locationInView:self];
-    if (p.y < self.topInset + TBBarHeight || p.y > [self bottomBarTop]) return;  // the bars own their taps
     BOOL forward = p.x > self.bounds.size.width / 2;
-    [self.delegate playerView:self didSkipSeconds:forward ? 10 : -10];
-    [self showHUD:forward ? @"+10 s" : @"-10 s"];
+    NSInteger seconds = [TBSettings skipSeconds];
+    [self.delegate playerView:self didSkipSeconds:forward ? seconds : -seconds];
+    [self showHUD:[NSString stringWithFormat:@"%@%ld s", forward ? @"+" : @"-", (long)seconds]];
     [self hideHUDAfterDelay];
+}
+
+- (void)twoFingerTapped:(UITapGestureRecognizer *)gesture
+{
+    if (gesture.state == UIGestureRecognizerStateRecognized) [self playTapped];
+}
+
+- (void)pinched:(UIPinchGestureRecognizer *)gesture
+{
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    if ((!self.fullscreen && gesture.scale >= 1.2) || (self.fullscreen && gesture.scale <= 0.8)) {
+        [self fullscreenTapped];
+    }
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)gesture
 {
-    if (!self.advancedGesturesEnabled) return;
+    if (!self.pan.enabled || !self.fullscreen) return;
     CGPoint t = [gesture translationInView:self];
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan:
             self.panActive = NO;
             self.panIgnore = NO;
+            self.panIsVolume = [gesture locationInView:self].x - t.x > self.bounds.size.width / 2;
             break;
         case UIGestureRecognizerStateChanged: {
             if (self.panIgnore) return;
             if (!self.panActive) {
                 if (fabs(t.y) > 10 && fabs(t.y) > fabs(t.x)) {
                     self.panActive = YES;
-                    CGPoint start = [gesture locationInView:self];
-                    self.panIsVolume = start.x > self.bounds.size.width / 2;
                     self.panStartValue = self.panIsVolume ? [self systemVolume] : [UIScreen mainScreen].brightness;
                 } else if (fabs(t.x) > 10) {
                     self.panIgnore = YES;   // a horizontal drag is not ours
@@ -598,7 +646,9 @@ static const CGFloat TBBarHeight = 44;
             }
             CGFloat range = MAX(120.0, self.bounds.size.height * 0.75);
             CGFloat value = MAX(0, MIN(1, self.panStartValue + (-t.y / range)));   // drag up raises
-            if (self.panIsVolume) [self setSystemVolume:value];
+            if (self.panIsVolume) {
+                if (![self setSystemVolume:value]) return;
+            }
             else [UIScreen mainScreen].brightness = value;
             [self showHUD:[NSString stringWithFormat:@"%@ %d%%", self.panIsVolume ? @"\U0001F50A" : @"☀", (int)round(value * 100)]];
             break;
@@ -617,12 +667,22 @@ static const CGFloat TBBarHeight = 44;
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch
 {
-    if (gestureRecognizer == self.pan || gestureRecognizer == self.hold) {
+    for (UIView *v = touch.view; v && v != self; v = v.superview) {
+        if ([v isKindOfClass:[UIControl class]]) return NO;
+    }
+    if (gestureRecognizer != self.singleTap) {
         if (!self.advancedGesturesEnabled) return NO;
-        if ([touch.view isKindOfClass:[UIControl class]]) return NO;   // the slider and the buttons keep their touches
         CGPoint p = [touch locationInView:self];
-        if (p.y > [self bottomBarTop]) return NO;                      // the scrubber row
-        if (p.y < self.topInset + TBBarHeight) return NO;              // the top bar
+        if (self.controlsVisible && (p.y > [self bottomBarTop] || p.y < self.topInset + TBBarHeight)) return NO;
+    }
+    return YES;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer
+{
+    if (gestureRecognizer == self.pan) {
+        CGPoint velocity = [self.pan velocityInView:self];
+        return self.fullscreen && fabs(velocity.y) > fabs(velocity.x);
     }
     return YES;
 }
@@ -631,25 +691,41 @@ static const CGFloat TBBarHeight = 44;
 
 - (UISlider *)findVolumeSlider
 {
-    if (self.systemVolumeSlider) return self.systemVolumeSlider;
-    for (UIView *v in self.volumeView.subviews) if ([v isKindOfClass:[UISlider class]]) { self.systemVolumeSlider = (UISlider *)v; break; }
+    if ([self.systemVolumeSlider isDescendantOfView:self.volumeView]) return self.systemVolumeSlider;
+    self.systemVolumeSlider = [self volumeSliderInView:self.volumeView];
     return self.systemVolumeSlider;
+}
+
+- (UISlider *)volumeSliderInView:(UIView *)view
+{
+    if ([view isKindOfClass:[UISlider class]]) return (UISlider *)view;
+    for (UIView *child in view.subviews) {
+        UISlider *slider = [self volumeSliderInView:child];
+        if (slider) return slider;
+    }
+    return nil;
 }
 
 - (CGFloat)systemVolume
 {
+    if (!TBModernIOS()) return [MPMusicPlayerController iPodMusicPlayer].volume;
     UISlider *slider = [self findVolumeSlider];
     if (slider) return slider.value;
     // The audio-session volume getter was introduced in iOS 6.
     return [MPMusicPlayerController iPodMusicPlayer].volume;
 }
 
-- (void)setSystemVolume:(CGFloat)volume
+- (BOOL)setSystemVolume:(CGFloat)volume
 {
+    if (!TBModernIOS()) {
+        [MPMusicPlayerController iPodMusicPlayer].volume = (float)volume;
+        return YES;
+    }
     UISlider *slider = [self findVolumeSlider];
-    if (!slider) return;
+    if (!slider) return NO;
     [slider setValue:(float)volume animated:NO];
     [slider sendActionsForControlEvents:UIControlEventValueChanged];
+    return YES;
 }
 
 - (void)showHUD:(NSString *)text

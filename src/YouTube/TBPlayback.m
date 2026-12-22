@@ -243,16 +243,16 @@
 + (TBHTTPTask *)sourceForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive live:(BOOL)live
                      excluding:(NSSet *)failedSelections completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
-    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO live:live excluding:failedSelections recordingOnly:NO completion:completion];
+    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO live:live excluding:failedSelections recordingOnly:NO minimumAudioRank:TBAudioDescriptive completion:completion];
 }
 
 + (TBHTTPTask *)recordingForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive
                        completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
-    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO live:NO excluding:nil recordingOnly:YES completion:completion];
+    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO live:NO excluding:nil recordingOnly:YES minimumAudioRank:TBAudioDescriptive completion:completion];
 }
 
-+ (TBHTTPTask *)resolveVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only live:(BOOL)live excluding:(NSSet *)failedSelections recordingOnly:(BOOL)recordingOnly
++ (TBHTTPTask *)resolveVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only live:(BOOL)live excluding:(NSSet *)failedSelections recordingOnly:(BOOL)recordingOnly minimumAudioRank:(TBAudioRank)minimumAudioRank
                   completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
     NSMutableArray *clients = [[TBPlayerClient playbackClients] mutableCopy];
@@ -267,7 +267,7 @@
     BOOL forceResolver = [files fileExistsAtPath:[documents stringByAppendingPathComponent:@"debug"]] &&
                          [files fileExistsAtPath:[documents stringByAppendingPathComponent:@"force-resolver"]];
     return [TBPlaybackRequest startVideo:videoId clients:clients resolverURL:resolverURL
-                        preferProgressive:preferProgressive mp4Only:mp4Only forceResolver:forceResolver live:live excluding:failedSelections recordingOnly:recordingOnly completion:completion];
+                        preferProgressive:preferProgressive mp4Only:mp4Only forceResolver:forceResolver live:live excluding:failedSelections recordingOnly:recordingOnly minimumAudioRank:minimumAudioRank completion:completion];
 }
 
 + (NSError *)noMP4Error
@@ -372,7 +372,7 @@
 + (TBHTTPTask *)progressiveForVideo:(NSString *)videoId minimumAudioRank:(TBAudioRank)minimumAudioRank
                        completion:(void (^)(NSString *, NSInteger, NSString *, NSError *))completion
 {
-    return [self resolveVideo:videoId preferProgressive:YES mp4Only:YES live:NO excluding:nil recordingOnly:NO completion:^(TBPlaybackSource *source, NSError *error) {
+    return [self resolveVideo:videoId preferProgressive:YES mp4Only:YES live:NO excluding:nil recordingOnly:NO minimumAudioRank:minimumAudioRank completion:^(TBPlaybackSource *source, NSError *error) {
         if (source && source.audioRank < minimumAudioRank) completion(nil, 0, nil, [self noMP4Error]);
         else completion(source.progressiveURL, source.progressiveHeight, source.progressiveUserAgent, error);
     }];

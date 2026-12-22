@@ -23,6 +23,7 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic) BOOL knownLive;
 @property (nonatomic) BOOL recordingOnly;
 @property (nonatomic) BOOL seekingOriginal;
+@property (nonatomic) TBAudioRank minimumAudioRank;
 @property (nonatomic, copy) NSSet *failedSelections;
 @property (nonatomic, strong) TBPlaybackSource *deferredAudioSource;
 @property (nonatomic) NSUInteger clientIndex;
@@ -91,6 +92,16 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
                       live:(BOOL)live excluding:(NSSet *)failedSelections recordingOnly:(BOOL)recordingOnly
                 completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
+    return [self startVideo:videoId clients:clients resolverURL:resolverURL preferProgressive:preferProgressive
+                     mp4Only:mp4Only forceResolver:forceResolver live:live excluding:failedSelections recordingOnly:recordingOnly
+            minimumAudioRank:TBAudioDescriptive completion:completion];
+}
+
++ (TBHTTPTask *)startVideo:(NSString *)videoId clients:(NSArray *)clients resolverURL:(NSString *)resolverURL
+         preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only forceResolver:(BOOL)forceResolver
+                      live:(BOOL)live excluding:(NSSet *)failedSelections recordingOnly:(BOOL)recordingOnly
+          minimumAudioRank:(TBAudioRank)minimumAudioRank completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
+{
     TBPlaybackRequest *request = [[self alloc] init];
     request.videoId = videoId;
     request.resolverURL = resolverURL;
@@ -101,6 +112,7 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     request.mp4Only = mp4Only;
     request.knownLive = live;
     request.recordingOnly = recordingOnly;
+    request.minimumAudioRank = minimumAudioRank;
     request.failedSelections = failedSelections ?: [NSSet set];
     request.completion = completion;
 
@@ -311,7 +323,7 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
         if (info.progressiveURL.length && !info.isLive) {
             TBProgressiveFormat *candidate = info.progressiveCandidates.firstObject;
             NSString *key = [self keyForProgressive:candidate info:info];
-            if (![self.failedSelections containsObject:key]) {
+            if (info.progressiveAudioRank >= self.minimumAudioRank && ![self.failedSelections containsObject:key]) {
                 [self useInfo:info];
                 if ([self acceptSourceWithRank:info.progressiveAudioRank key:key]) return;
             }
@@ -360,7 +372,7 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     }
     TBProgressiveFormat *candidate = info.progressiveCandidates[index];
     NSString *key = [self keyForProgressive:candidate info:info];
-    if ([self.failedSelections containsObject:key]) {
+    if (candidate.audioRank < self.minimumAudioRank || [self.failedSelections containsObject:key]) {
         [self tryProgressive:info client:client index:index + 1];
         return;
     }
@@ -380,7 +392,8 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
         }
         [self useInfo:info];
         if (![self acceptSourceWithRank:candidate.audioRank key:key]) {
-            [self considerAlternatives:info client:client];
+            if (self.mp4Only) [self tryProgressive:info client:client index:index + 1];
+            else [self considerAlternatives:info client:client];
         }
     }];
     [self keepTask:task operation:operation];
