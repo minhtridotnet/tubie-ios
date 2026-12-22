@@ -57,6 +57,7 @@ static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
         TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
         candidate.url = info.progressiveURL; candidate.height = info.progressiveHeight;
         candidate.itag = TBResolverInteger(response[@"playItag"]);
+        candidate.duration = info.lengthSeconds;
         candidate.audioRank = info.progressiveAudioRank;
         NSDictionary *track = [response[@"playAudioTrack"] isKindOfClass:[NSDictionary class]] ? response[@"playAudioTrack"] : nil;
         candidate.audioTrackId = TBResolverString(track[@"id"]);

@@ -20,7 +20,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 + (Class)layerClass { return [AVPlayerLayer class]; }
 @end
 
-@interface TBShortsViewController ()
+@interface TBShortsViewController () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) NSArray *videos;
 @property (nonatomic) NSUInteger index;
 @property (nonatomic, strong) TBShortLayerView *videoView;
@@ -49,6 +49,16 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 @property (nonatomic, strong) NSMutableSet *failedSelections;
 @property (nonatomic) NSTimeInterval recoverySeek;
 @property (nonatomic) NSUInteger loadGeneration;
+@property (nonatomic, strong) UITapGestureRecognizer *singleTap;
+@property (nonatomic, strong) UITapGestureRecognizer *twoFingerTap;
+@property (nonatomic, strong) UILongPressGestureRecognizer *hold;
+@property (nonatomic, strong) UILabel *speedBadge;
+@property (nonatomic) NSUInteger tapGeneration;
+@property (nonatomic) BOOL holdingFast;
+@property (nonatomic) BOOL inBackground;
+@property (nonatomic) BOOL visible;
+@property (nonatomic) NSTimeInterval holdProbeStart;
+@property (nonatomic) NSTimeInterval holdProbePosition;
 @end
 
 @implementation TBShortsViewController
@@ -157,13 +167,35 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.messageLabel.hidden = YES;
     [self.view addSubview:self.messageLabel];
 
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
-    [self.view addGestureRecognizer:tap];
+    self.speedBadge = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.speedBadge.backgroundColor = [UIColor colorWithWhite:0 alpha:0.65];
+    self.speedBadge.textColor = [UIColor whiteColor];
+    self.speedBadge.textAlignment = UITextAlignmentCenter;
+    self.speedBadge.font = [UIFont boldSystemFontOfSize:16];
+    self.speedBadge.text = @"2× »";
+    self.speedBadge.layer.cornerRadius = 8;
+    self.speedBadge.clipsToBounds = YES;
+    self.speedBadge.hidden = YES;
+    [self.view addSubview:self.speedBadge];
+
+    self.singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
+    self.twoFingerTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(twoFingerTapped)];
+    self.twoFingerTap.numberOfTouchesRequired = 2;
+    self.hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+    self.hold.minimumPressDuration = 0.5;
+    [self.singleTap requireGestureRecognizerToFail:self.twoFingerTap];
+    [self.singleTap requireGestureRecognizerToFail:self.hold];
+    for (UIGestureRecognizer *gesture in @[self.singleTap, self.twoFingerTap, self.hold]) {
+        gesture.delegate = self;
+        [self.view addGestureRecognizer:gesture];
+    }
     UISwipeGestureRecognizer *up = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipedUp)];
     up.direction = UISwipeGestureRecognizerDirectionUp;
+    up.delegate = self;
     [self.view addGestureRecognizer:up];
     UISwipeGestureRecognizer *down = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipedDown)];
     down.direction = UISwipeGestureRecognizerDirectionDown;
+    down.delegate = self;
     [self.view addGestureRecognizer:down];
 
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:NULL];
@@ -171,6 +203,8 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(didEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(willEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [nc addObserver:self selector:@selector(gestureSettingsChanged) name:TBSettingsDidChangeNotification object:nil];
+    [self gestureSettingsChanged];
     self.tickTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     [self showCurrent];
 }
@@ -178,6 +212,8 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    self.visible = YES;
+    [self gestureSettingsChanged];
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationFade];
     [UIApplication sharedApplication].idleTimerDisabled = [TBSettings keepScreenOn];
 }
@@ -185,6 +221,9 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 - (void)viewWillDisappear:(BOOL)animated
 {
     [super viewWillDisappear:animated];
+    self.visible = NO;
+    [self cancelTap];
+    [self endFastHold];
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationFade];
     [UIApplication sharedApplication].idleTimerDisabled = NO;
 }
@@ -222,6 +261,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.progressTrack.frame = CGRectMake(x, bottom - 3, w, 3);
     self.spinner.center = CGPointMake(b.size.width / 2, b.size.height / 2);
     self.pausedBadge.frame = CGRectMake(floor(b.size.width / 2 - 30), floor(b.size.height / 2 - 30), 60, 60);
+    self.speedBadge.frame = CGRectMake(floor(b.size.width / 2 - 36), safe.top + 18, 72, 30);
     self.messageLabel.frame = CGRectMake(x + 20, b.size.height / 2 - 40, w - 40, 80);
 }
 
@@ -360,11 +400,22 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     } else {
         [self.player replaceCurrentItemWithPlayerItem:item];
     }
-    [self.player play];
+    [self applyPlaybackIntent];
 }
 
 - (void)detachItem
 {
+    [self cancelTap];
+    self.holdingFast = NO;
+    self.holdProbeStart = 0;
+    self.speedBadge.hidden = YES;
+    // Cancel an active touch so its eventual release cannot act on the replacement item.
+    self.singleTap.enabled = NO;
+    self.twoFingerTap.enabled = NO;
+    self.hold.enabled = NO;
+    self.singleTap.enabled = YES;
+    self.twoFingerTap.enabled = [TBSettings twoFingerTapGesture];
+    self.hold.enabled = [TBSettings holdSpeedGesture];
     if (!self.item) return;
     @try { [self.item removeObserver:self forKeyPath:@"status" context:TBShortStatusContext]; } @catch (NSException *e) {}
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:self.item];
@@ -375,6 +426,8 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 - (void)teardown
 {
+    self.visible = NO;
+    self.loadGeneration++;
     [self.loadTask cancel]; self.loadTask = nil;
     [self.preloadTask cancel]; self.preloadTask = nil;
     [self.tickTimer invalidate]; self.tickTimer = nil;
@@ -427,7 +480,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
             [self.player seekToTime:CMTimeMakeWithSeconds(self.recoverySeek, 600)];
             self.recoverySeek = -1;
         }
-        if (!self.paused) [self.player play];
+        [self applyPlaybackIntent];
     } else if (self.item.status == AVPlayerItemStatusFailed) {
         TBLog(@"Short failed: %@", self.item.error);
         [self handleShortFailure];
@@ -436,13 +489,20 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 - (void)itemEnded:(NSNotification *)note
 {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self itemEnded:note]; }); return; }
+    if (note.object != self.item) return;
     // shorts loop
     [self.player seekToTime:kCMTimeZero];
-    if (!self.paused) [self.player play];
+    if (self.holdingFast && self.holdProbeStart > 0) {
+        self.holdProbeStart = CACurrentMediaTime();
+        self.holdProbePosition = 0;
+    }
+    [self applyPlaybackIntent];
 }
 
 - (void)itemFailed:(NSNotification *)note
 {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self itemFailed:note]; }); return; }
     if (note.object == self.item) [self handleShortFailure];
 }
 
@@ -456,6 +516,16 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     }
     if (!self.item) return;
     double duration = CMTimeGetSeconds(self.item.duration), position = CMTimeGetSeconds(self.player.currentTime);
+    if (self.holdingFast && self.holdProbeStart > 0 && isfinite(position)) {
+        NSTimeInterval elapsed = CACurrentMediaTime() - self.holdProbeStart;
+        double advance = position - self.holdProbePosition;
+        if (elapsed >= 0.75) {
+            if (advance >= 1.8 * elapsed && advance <= 2.2 * elapsed + 0.25 && self.player.rate >= 1.99f) {
+                self.speedBadge.hidden = NO;
+                self.holdProbeStart = 0;
+            } else if (elapsed >= 1.5) [self endFastHold];
+        }
+    }
     if (isnan(duration) || duration <= 0 || isnan(position)) return;
     CGFloat w = self.progressTrack.bounds.size.width;
     self.progressBar.frame = CGRectMake(0, 0, floor(w * MIN(1, position / duration)), 3);
@@ -463,11 +533,86 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 #pragma mark - Gestures
 
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch
+{
+    for (UIView *view = touch.view; view && view != self.view; view = view.superview) {
+        if ([view isKindOfClass:[UIControl class]]) return NO;
+    }
+    return YES;
+}
+
+- (void)gestureSettingsChanged
+{
+    [self cancelTap];
+    self.twoFingerTap.enabled = [TBSettings twoFingerTapGesture];
+    self.hold.enabled = [TBSettings holdSpeedGesture];
+    if (!self.hold.enabled) [self endFastHold];
+}
+
+- (void)cancelTap
+{
+    self.tapGeneration++;
+}
+
+- (void)applyPlaybackIntent
+{
+    if (!self.item || self.paused || self.inBackground) [self.player pause];
+    else if (self.holdingFast) self.player.rate = 2.0f;
+    else [self.player play];
+}
+
+- (void)endFastHold
+{
+    BOOL wasHolding = self.holdingFast;
+    self.holdingFast = NO;
+    self.holdProbeStart = 0;
+    self.speedBadge.hidden = YES;
+    if (wasHolding) [self applyPlaybackIntent];
+}
+
+- (void)held:(UILongPressGestureRecognizer *)gesture
+{
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self cancelTap];
+        if (!self.visible || self.inBackground || self.paused || self.currentSource.isLive ||
+            self.item.status != AVPlayerItemStatusReadyToPlay || self.player.rate < 0.01f) return;
+        BOOL legacy = !TBModernIOS();
+        if (legacy && (self.currentSource.hasHLS || ![self.item respondsToSelector:@selector(canPlayFastForward)] || !self.item.canPlayFastForward)) return;
+        self.holdingFast = YES;
+        [self applyPlaybackIntent];
+        if (self.player.rate < 1.99f) { [self endFastHold]; return; }
+        if (legacy) {
+            self.holdProbeStart = CACurrentMediaTime();
+            self.holdProbePosition = CMTimeGetSeconds(self.player.currentTime);
+        } else self.speedBadge.hidden = NO;
+    } else if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) [self endFastHold];
+}
+
 - (void)tapped
+{
+    if (!self.visible || self.inBackground || !self.item) return;
+    if (!self.twoFingerTap.enabled && !self.hold.enabled) { [self togglePlayback]; return; }
+    NSUInteger generation = self.tapGeneration;
+    AVPlayerItem *item = self.item;
+    __weak TBShortsViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        TBShortsViewController *s = weakSelf;
+        if (s && s.visible && !s.inBackground && s.item == item && s.tapGeneration == generation && !s.holdingFast) [s togglePlayback];
+    });
+}
+
+- (void)twoFingerTapped
+{
+    [self cancelTap];
+    if (self.visible && !self.inBackground) [self togglePlayback];
+}
+
+- (void)togglePlayback
 {
     if (!self.item) return;
     self.paused = !self.paused;
-    if (self.paused) [self.player pause]; else [self.player play];
+    [self endFastHold];
+    [self applyPlaybackIntent];
     self.pausedBadge.hidden = !self.paused;
 }
 
@@ -501,11 +646,15 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 - (void)didEnterBackground
 {
+    self.inBackground = YES;
+    [self cancelTap];
+    [self endFastHold];
     [self.player pause];
 }
 
 - (void)willEnterForeground
 {
+    self.inBackground = NO;
     [[TBMediaProxy shared] ensureRunning];
     if (self.item && !self.paused) [self showCurrent];   // (the proxy may have moved: a fresh start is the simplest)
 }

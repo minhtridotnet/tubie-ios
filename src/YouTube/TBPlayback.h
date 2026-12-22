@@ -28,6 +28,8 @@
 // Refresh a finished broadcast, looking for its on-demand recording.
 + (TBHTTPTask *)recordingForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive
                        completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
++ (TBHTTPTask *)recordingForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive
+                      excluding:(NSSet *)failedSelections completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
 
 // A URL for AVPlayer through the media proxy. quality: TBQualityAuto or a height ("720"); `chosen` receives the
 // rendition when one was picked (nil = the player switches by itself), `title` what the quality button shows.

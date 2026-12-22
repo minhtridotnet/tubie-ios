@@ -232,6 +232,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL itemReady;
 @property (nonatomic) BOOL ended;
 @property (nonatomic) BOOL waitingForRecording;
+@property (nonatomic) BOOL previouslyLiveRecording;
 @property (nonatomic) NSInteger recordingAttempts;
 @property (nonatomic, strong) NSTimer *recordingRetryTimer;
 @property (nonatomic) BOOL fullscreen;
@@ -505,6 +506,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [[TBMiniPlayer shared] dismiss];   // a fresh video replaces anything still floating in the mini player
     self.video = video;
     self.source = nil;
+    self.previouslyLiveRecording = NO;
     self.failedSelections = [NSMutableSet set];
     self.automaticReloads = 0;
     self.playerView.title = video.title ?: @"";
@@ -620,17 +622,18 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.playing = self.wantsToPlay;
     [self.playerView setBuffering:YES];
     NSString *videoId = self.video.videoId;
-    BOOL recording = self.waitingForRecording;
-    if (recording) self.recordingAttempts++;
+    BOOL recording = self.waitingForRecording || self.previouslyLiveRecording;
+    if (self.waitingForRecording) self.recordingAttempts++;
     __weak TBWatchViewController *weakSelf = self;
     void (^completion)(TBPlaybackSource *, NSError *) = ^(TBPlaybackSource *source, NSError *error) {
         TBWatchViewController *s = weakSelf;
         if (!s || ![s.video.videoId isEqualToString:videoId]) return;
         s.loadTask = nil;
-        if (recording && (!source || source.isLive || error)) { [s recordingUnavailable:error]; return; }
+        if (s.waitingForRecording && (!source || source.isLive || error)) { [s recordingUnavailable:error]; return; }
         if (error) { [s failWithError:error]; return; }
         s.waitingForRecording = NO;
         s.source = source;
+        if (source.info.liveBroadcastEnded) s.previouslyLiveRecording = YES;
         BOOL wasLive = s.video.isLive;
         TBPlayerInfo *info = source.info;
         if (info.title.length) { s.video.title = info.title; s.playerView.title = info.title; }
@@ -664,7 +667,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         [s updateSpeedTitle];
         [s playSource];
     };
-    if (recording) self.loadTask = [TBPlayback recordingForVideo:videoId preferProgressive:[TBSettings progressiveOnly] completion:completion];
+    if (recording) self.loadTask = [TBPlayback recordingForVideo:videoId preferProgressive:[TBSettings progressiveOnly] excluding:self.failedSelections completion:completion];
     else self.loadTask = [TBPlayback sourceForVideo:videoId preferProgressive:[TBSettings progressiveOnly] live:self.video.isLive excluding:self.failedSelections completion:completion];
 }
 
@@ -677,7 +680,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         self.recordingRetryTimer = [NSTimer scheduledTimerWithTimeInterval:TBRecordingRetryDelay target:self selector:@selector(retryRecording:) userInfo:nil repeats:NO];
     } else {
         self.ended = YES;
-        [self failWithError:error.code == TBErrorAuth ? error : TBMakeError(TBErrorOffline, message)];
+        [self failWithError:error ?: TBMakeError(TBErrorOffline, message)];
     }
 }
 
@@ -1347,6 +1350,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)adoptSession:(TBPlaybackSession *)session
 {
     self.source = session.source;
+    self.previouslyLiveRecording = session.source.info.liveBroadcastEnded;
     self.currentVariant = session.currentVariant;
     self.quality = session.quality ?: self.quality;
     self.queue = session.queue;

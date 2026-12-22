@@ -1,6 +1,8 @@
 #import "TBPlaybackRequest.h"
 #import "TBInnertube.h"
 #import "TBResolver.h"
+#import "TBMediaSelection.h"
+#import <math.h>
 
 // Older native adaptive clients can supply URLs that stop serving after about one minute.
 static const NSTimeInterval TBRemuxMaxSeconds = 55;
@@ -22,6 +24,9 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic) BOOL nativeRemuxAllowed;
 @property (nonatomic) BOOL knownLive;
 @property (nonatomic) BOOL recordingOnly;
+@property (nonatomic) BOOL sawPostLiveDvr;
+@property (nonatomic) NSTimeInterval recordingDuration;
+@property (nonatomic, strong) NSMutableArray *archiveDashInfos;
 @property (nonatomic) BOOL seekingOriginal;
 @property (nonatomic) TBAudioRank minimumAudioRank;
 @property (nonatomic, copy) NSSet *failedSelections;
@@ -41,6 +46,7 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic, strong) TBHTTPTask *inner;
 @property (nonatomic, copy) void (^completion)(TBPlaybackSource *source, NSError *error);
 - (void)cancel;
+- (void)beginRecordingLookup;
 - (void)askNextClient;
 - (void)askResolver;
 - (void)finishNativeFallback;
@@ -77,6 +83,18 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     return !info.isLive && (info.liveBroadcastEnded || info.lengthSeconds > 0 || info.progressiveURL.length);
 }
 
+static BOOL TBRecordingCandidate(TBPlayerInfo *info)
+{
+    return info && !info.isLive && (TBOnDemandInfo(info) || info.hlsManifestURL.length || (info.dashVideo.count && info.dashAudio));
+}
+
+static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval duration)
+{
+    return format.url.length && format.indexEnd > format.indexStart && format.indexStart >= 0 &&
+        format.indexEnd <= 2000000 && format.contentLength > format.indexEnd &&
+        (format.duration <= 0 || [TBMediaSelection duration:format.duration coversRecording:duration]);
+}
+
 @implementation TBPlaybackRequest
 
 + (TBHTTPTask *)startVideo:(NSString *)videoId clients:(NSArray *)clients resolverURL:(NSString *)resolverURL
@@ -111,7 +129,8 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     request.preferProgressive = preferProgressive;
     request.mp4Only = mp4Only;
     request.knownLive = live;
-    request.recordingOnly = recordingOnly;
+    request.archiveDashInfos = [NSMutableArray array];
+    if (recordingOnly) [request beginRecordingLookup];
     request.minimumAudioRank = minimumAudioRank;
     request.failedSelections = failedSelections ?: [NSSet set];
     request.completion = completion;
@@ -169,11 +188,29 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
 - (void)useInfo:(TBPlayerInfo *)info
 {
     TBMergePlayerMetadata(info, self.metadata);
+    if (self.recordingOnly) {
+        info.liveBroadcastEnded = YES;
+        info.isLive = NO;
+        if (self.recordingDuration > 0) info.lengthSeconds = self.recordingDuration;
+    }
     self.source.info = info;
     self.source.isLive = info.isLive || (!info.liveBroadcastEnded && self.knownLive && info.lengthSeconds <= 0 && info.hlsManifestURL.length);
     self.source.progressiveURL = info.progressiveURL;
     self.source.progressiveHeight = info.progressiveHeight;
     self.source.progressiveUserAgent = info.mediaUserAgent;
+}
+
+- (void)beginRecordingLookup
+{
+    if (self.recordingOnly) return;
+    self.recordingOnly = YES;
+    self.knownLive = NO;
+    if (self.deferredAudioSource.isLive) self.deferredAudioSource = nil;
+    if (self.dashInfo) [self.archiveDashInfos addObject:self.dashInfo];
+    self.nativeRemuxAllowed = NO;
+    for (NSNumber *client in @[@(TBClientAndroid), @(TBClientIOS)]) {
+        if (![self.clients containsObject:client]) [self.clients addObject:client];
+    }
 }
 
 // A candidate carrying an explicit dub is retained while other clients are checked. A normal video
@@ -206,9 +243,20 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
 - (BOOL)tryRemux:(TBPlayerInfo *)info
 {
     if (self.mp4Only || !info) return NO;
-    if (self.recordingOnly && !TBOnDemandInfo(info)) return NO;
     NSString *key = [self keyForInfo:info kind:@"dash"];
     if ([self.failedSelections containsObject:key]) return NO;
+    if (self.recordingOnly) {
+        if (!TBRecordingCandidate(info) || info.isPostLiveDvr || self.recordingDuration <= 0 ||
+            !TBIndexedRecordingFormat(info.dashAudio, self.recordingDuration)) return NO;
+        NSMutableArray *complete = [NSMutableArray array];
+        for (TBDashFormat *format in info.dashVideo) {
+            if (!TBIndexedRecordingFormat(format, self.recordingDuration)) continue;
+            format.recordingDuration = self.recordingDuration;
+            [complete addObject:format];
+        }
+        info.dashVideo = complete;
+        info.dashAudio.recordingDuration = self.recordingDuration;
+    }
     NSArray *variants = [TBPlayback remuxVariantsForInfo:info];
     if (!variants.count) return NO;
     [self useInfo:info];
@@ -227,12 +275,13 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
 - (void)finishError
 {
     TBPlaybackSource *deferred = self.deferredAudioSource;
-    if (deferred && (!self.recordingOnly || (!deferred.isLive && (deferred.progressiveURL.length || TBOnDemandInfo(deferred.info))))) {
+    if (deferred && (!self.recordingOnly || (!deferred.isLive && deferred.info.liveBroadcastEnded))) {
         [self finish:deferred error:nil];
         return;
     }
     NSError *error;
     if (self.mp4Only) error = [TBPlayback noMP4Error];
+    else if (self.recordingOnly && ![self.rejectedInfo.status isEqualToString:@"LOGIN_REQUIRED"]) error = [TBPlayback recordingErrorProcessing:self.sawPostLiveDvr || self.recordingDuration <= 0];
     else if (self.rejectedInfo && ![self.metadata.status isEqualToString:@"OK"]) error = [TBPlayback errorForInfo:self.rejectedInfo];
     else error = self.lastError ?: [TBPlayback errorForInfo:self.metadata];
     [self finish:nil error:error];
@@ -251,12 +300,12 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
 {
     if (![self isActive]) return;
     NSString *key = [self keyForInfo:info kind:@"hls"];
-    if ([self.failedSelections containsObject:key] || (self.recordingOnly && !TBOnDemandInfo(info))) {
+    if ([self.failedSelections containsObject:key] || (self.recordingOnly && !TBRecordingCandidate(info))) {
         [self continueAfterHLS:info action:action];
         return;
     }
     NSUInteger operation = ++self.operation;
-    TBHTTPTask *task = [TBPlayback fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent completion:^(NSArray *variants, NSArray *audio, NSError *error) {
+    TBHTTPTask *task = [TBPlayback fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent recording:self.recordingOnly duration:self.recordingDuration completion:^(NSArray *variants, NSArray *audio, NSError *error) {
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
         if (!variants.count || error) {
@@ -264,6 +313,7 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
             [self continueAfterHLS:info action:action];
             return;
         }
+        if (self.recordingOnly && self.recordingDuration <= 0) self.recordingDuration = [(TBVariant *)variants.firstObject recordingDuration];
         [self useInfo:info];
         self.source.variants = variants;
         self.source.audioRenditions = audio;
@@ -283,6 +333,13 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
         return;
     }
     if (self.nativeRemuxAllowed && [self tryRemux:self.dashInfo]) return;
+    if (self.recordingOnly) {
+        NSArray *candidates = [self.archiveDashInfos sortedArrayUsingComparator:^NSComparisonResult(TBPlayerInfo *a, TBPlayerInfo *b) {
+            if (a.dashAudio.audioRank == b.dashAudio.audioRank) return NSOrderedSame;
+            return a.dashAudio.audioRank > b.dashAudio.audioRank ? NSOrderedAscending : NSOrderedDescending;
+        }];
+        for (TBPlayerInfo *info in candidates) if ([self tryRemux:info]) return;
+    }
     [self finishError];
 }
 
@@ -300,7 +357,7 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
 {
     if (![self isActive]) return;
     self.attemptedResolver = YES;
-    if (!self.resolverURL.length || self.knownLive || self.metadata.isLive) {
+    if (!self.resolverURL.length || (!self.recordingOnly && (self.knownLive || self.metadata.isLive))) {
         if (self.clientIndex < self.clients.count) [self askNextClient];
         else [self finishNativeFallback];
         return;
@@ -315,15 +372,18 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
         self.resolverFormats = [formats isKindOfClass:[NSDictionary class]] ? formats : nil;
         TBPlayerInfo *info = [TBResolver playerInfoFromResponse:response videoId:self.videoId];
         info.sourceIdentifier = @"resolver";
-        if (self.recordingOnly && !TBOnDemandInfo(info)) {
+        if (self.recordingOnly && !TBRecordingCandidate(info)) {
             self.resolverFormats = nil;
             [self considerResolverAlternatives:nil];
             return;
         }
+        if (self.recordingOnly && isfinite(info.lengthSeconds) && info.lengthSeconds > 0)
+            self.recordingDuration = MAX(self.recordingDuration, info.lengthSeconds);
         if (info.progressiveURL.length && !info.isLive) {
             TBProgressiveFormat *candidate = info.progressiveCandidates.firstObject;
             NSString *key = [self keyForProgressive:candidate info:info];
-            if (info.progressiveAudioRank >= self.minimumAudioRank && ![self.failedSelections containsObject:key]) {
+            if (info.progressiveAudioRank >= self.minimumAudioRank && ![self.failedSelections containsObject:key] &&
+                (!self.recordingOnly || candidate.duration <= 0 || [TBMediaSelection duration:candidate.duration coversRecording:self.recordingDuration])) {
                 [self useInfo:info];
                 if ([self acceptSourceWithRank:info.progressiveAudioRank key:key]) return;
             }
@@ -345,14 +405,15 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     if (![self isActive]) return;
     if (!self.mp4Only && !info.isLive && [TBPlayback remuxVariantsForInfo:info].count) {
         BOOL allowed = client == TBClientVisionOS || (info.lengthSeconds > 0 && info.lengthSeconds <= TBRemuxMaxSeconds);
-        if (!self.dashInfo || info.dashAudio.audioRank > self.dashInfo.dashAudio.audioRank ||
-            (info.dashAudio.audioRank == self.dashInfo.dashAudio.audioRank && allowed && !self.nativeRemuxAllowed)) {
+        if (self.recordingOnly) [self.archiveDashInfos addObject:info];
+        else if (![self.failedSelections containsObject:[self keyForInfo:info kind:@"dash"]] && (!self.dashInfo || info.dashAudio.audioRank > self.dashInfo.dashAudio.audioRank ||
+            (info.dashAudio.audioRank == self.dashInfo.dashAudio.audioRank && allowed && !self.nativeRemuxAllowed))) {
             self.dashInfo = info;
             self.nativeRemuxAllowed = allowed;
         }
     }
     if (!self.mp4Only && info.hlsManifestURL.length) {
-        if (!self.preferProgressive || info.isLive || self.knownLive) {
+        if (!self.preferProgressive || info.isLive || self.knownLive || self.recordingOnly) {
             [self loadHLS:info onFailure:TBHLSNextClient];
             return;
         }
@@ -372,7 +433,8 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     }
     TBProgressiveFormat *candidate = info.progressiveCandidates[index];
     NSString *key = [self keyForProgressive:candidate info:info];
-    if (candidate.audioRank < self.minimumAudioRank || [self.failedSelections containsObject:key]) {
+    if (candidate.audioRank < self.minimumAudioRank || [self.failedSelections containsObject:key] ||
+        (self.recordingOnly && candidate.duration > 0 && ![TBMediaSelection duration:candidate.duration coversRecording:self.recordingDuration])) {
         [self tryProgressive:info client:client index:index + 1];
         return;
     }
@@ -406,14 +468,20 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     info.sourceIdentifier = [NSString stringWithFormat:@"client:%ld", (long)client];
     if (info.hasAlternativeAudio && info.bestAudioRank == TBAudioOriginal) self.seekingOriginal = YES;
     BOOL recording = TBOnDemandInfo(info);
-    if (info.liveBroadcastEnded) self.recordingOnly = YES;
+    if (info.liveBroadcastEnded || (self.knownLive && recording && info.lengthSeconds > 0 && [info.status isEqualToString:@"OK"]))
+        [self beginRecordingLookup];
+    if (self.recordingOnly) {
+        self.sawPostLiveDvr |= info.isPostLiveDvr;
+        if (!info.isLive && info.lengthSeconds > 0 && isfinite(info.lengthSeconds))
+            self.recordingDuration = MAX(self.recordingDuration, info.lengthSeconds);
+    }
     if (info.liveBroadcastEnded || (recording && info.lengthSeconds > 0 && [info.status isEqualToString:@"OK"])) self.knownLive = NO;
     TBMergePlayerMetadata(info, self.metadata);
     if (!self.metadata || [info.status isEqualToString:@"OK"]) self.metadata = info;
     if (info.isLive) {
         if (!self.recordingOnly) self.knownLive = YES;
         // Once we discover a live stream, try the live-oriented Android profile next instead of every VOD profile.
-        if (![self.clients containsObject:@(TBClientAndroid)]) [self.clients insertObject:@(TBClientAndroid) atIndex:self.clientIndex];
+        if (!self.recordingOnly && ![self.clients containsObject:@(TBClientAndroid)]) [self.clients insertObject:@(TBClientAndroid) atIndex:self.clientIndex];
     }
     if (![info.status isEqualToString:@"OK"]) {
         if (!self.rejectedInfo || (!self.rejectedInfo.statusReason.length && info.statusReason.length)) self.rejectedInfo = info;
@@ -422,7 +490,11 @@ static BOOL TBOnDemandInfo(TBPlayerInfo *info)
     }
     // A player can still advertise the just-ended live HLS window while its archive is processing.
     // Continue checking the on-demand clients rather than replaying that window.
-    if (self.recordingOnly && !recording) { [self askNextClient]; return; }
+    if (self.recordingOnly && !TBRecordingCandidate(info)) { [self askNextClient]; return; }
+    if (self.recordingOnly && info.isPostLiveDvr) {
+        info.progressiveURL = nil;
+        info.progressiveCandidates = nil;
+    }
     if (info.progressiveURL.length && !info.isLive && (!self.knownLive || info.lengthSeconds > 0)) {
         if (!info.progressiveCandidates.count) {
             TBProgressiveFormat *legacy = [[TBProgressiveFormat alloc] init];

@@ -12,11 +12,13 @@
 @interface TBTestProxy : TBMediaProxy
 @property (nonatomic, strong) NSURL *observedURL;
 @property (nonatomic, strong) NSDictionary *observedHeaders;
+@property (nonatomic) NSTimeInterval observedRecordingDuration;
 @end
 @implementation TBTestProxy
-- (void)relayURL:(NSURL *)url method:(NSString *)method headers:(NSDictionary *)headers viaDirectory:(BOOL)directory label:(NSString *)label expectedType:(NSString *)expectedType to:(int)fd {
+- (void)relayURL:(NSURL *)url method:(NSString *)method headers:(NSDictionary *)headers viaDirectory:(BOOL)directory label:(NSString *)label expectedType:(NSString *)expectedType recordingDuration:(NSTimeInterval)duration to:(int)fd {
     self.observedURL = url;
     self.observedHeaders = headers;
+    self.observedRecordingDuration = duration;
 }
 @end
 
@@ -68,6 +70,13 @@ int main(void) {
         NSCAssert([p.observedHeaders[@"user-agent"] isEqualToString:@"first-client"], @"MP4 fetch must keep its own User-Agent");
         Resolve(p,second,old.absoluteString);
         NSCAssert([p.observedHeaders[@"user-agent"] isEqualToString:@"second-client"], @"Second MP4 fetch must keep its own User-Agent");
+        NSString *archive = [p proxyURLForRecordingPlaylist:base userAgent:@"fixture-client" duration:3600];
+        NSCAssert(![archive isEqualToString:[p proxyURLForURL:base userAgent:@"fixture-client"]], @"Archive validation must have its own proxy entry");
+        Resolve(p,archive,base.absoluteString);
+        NSCAssert(p.observedRecordingDuration == 3600, @"Validate a completed recording even when the URL lacks an extension");
+        NSString *segment = [[archive stringByDeletingLastPathComponent] stringByAppendingString:@"/segment.ts"];
+        Resolve(p,segment,@"https://cdn.example/new/segment.ts");
+        NSCAssert(p.observedRecordingDuration == 0, @"Segment requests do not use playlist validation");
         
         
         [p setValue:@(-1) forKey:@"listenFD"];

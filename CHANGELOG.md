@@ -2,6 +2,9 @@
 
 ## 0.5.9
 
+- Recognize finished broadcasts, look up additional recording formats, and check completed playlists and adaptive indexes for the full recording.
+- Add hold-to-2× and two-finger play/pause in Shorts using the existing gesture settings, with a short single-tap delay when enabled.
+- Remove the duplicate replay icon implementation that prevented the app from compiling.
 - Search for a compatible MP4 with original audio for faster playback on iOS 5–6, verify its speed, and show a warning when faster playback is unavailable.
 - Reuse the player during mini player transitions and allow touches outside the floating bar to reach the app.
 - Transfer the same video surface between the watch and mini player, and add an animated downward swipe to minimize.

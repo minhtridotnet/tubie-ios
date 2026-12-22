@@ -111,6 +111,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, copy) NSString *mediaUserAgent;
 @property (nonatomic) TBAudioRank audioRank;
 @property (nonatomic) BOOL legacyValidated;
+@property (nonatomic) NSTimeInterval recordingDuration;   // positive for a completed HLS recording
 @property (nonatomic, strong) TBDashFormat *dash;           // set when the rendition is remuxed from a DASH file
 - (BOOL)isH264;
 - (NSInteger)qualityLines;                                  // the "720" of 720p: the shorter side (upright shorts are 720x1280)
@@ -133,6 +134,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic) long long indexStart, indexEnd;       // the sidx box
 @property (nonatomic) long long contentLength;
 @property (nonatomic) NSTimeInterval duration;
+@property (nonatomic) NSTimeInterval recordingDuration;   // validate the full index before serving an archive
 @property (nonatomic) NSInteger audioSampleRate;
 @property (nonatomic) NSInteger audioChannels;
 @property (nonatomic, copy) NSDictionary *httpHeaders;          // resolver-supplied media headers, never account credentials
@@ -150,12 +152,14 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, strong) TBDashFormat *dash;           // set when the rendition is remuxed from a DASH file
 @property (nonatomic, copy) NSString *mediaUserAgent;
 @property (nonatomic) TBAudioRank audioRank;
+@property (nonatomic) NSTimeInterval recordingDuration;   // positive for a completed HLS recording
 @end
 
 @interface TBProgressiveFormat : NSObject
 @property (nonatomic, copy) NSString *url;
 @property (nonatomic) NSInteger itag;
 @property (nonatomic) NSInteger height;
+@property (nonatomic) NSTimeInterval duration;
 @property (nonatomic, copy) NSString *audioTrackId;
 @property (nonatomic) TBAudioRank audioRank;
 @end
@@ -170,7 +174,8 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic) long long viewCount;
 @property (nonatomic) BOOL isLive;
 @property (nonatomic) BOOL isLiveContent;
-@property (nonatomic) BOOL liveBroadcastEnded;             // explicit end timestamp in the player response
+@property (nonatomic) BOOL liveBroadcastEnded;
+@property (nonatomic) BOOL isPostLiveDvr;                  // YouTube is still processing the recording
 @property (nonatomic, copy) NSString *status;               // playabilityStatus.status ("OK")
 @property (nonatomic, copy) NSString *statusReason;
 @property (nonatomic, copy) NSString *hlsManifestURL;
@@ -194,6 +199,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, copy) NSString *watchtimeUrl;
 @property (nonatomic, copy) NSString *cpn;
 - (BOOL)isPlayable;
+- (void)updateLiveStateWithDetails:(NSDictionary *)details broadcast:(NSDictionary *)broadcast;
 @end
 
 // A row of items with a title (the explore page)

@@ -1,4 +1,10 @@
 #import "TBPlayback.h"
+#import <math.h>
+
+static BOOL TBPlaybackFlag(id value)
+{
+    return ([value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]]) && [value boolValue];
+}
 
 @implementation TBDashFormat
 @end
@@ -9,6 +15,22 @@
 @end
 
 @implementation TBPlayerInfo
+
+- (void)updateLiveStateWithDetails:(NSDictionary *)details broadcast:(NSDictionary *)broadcast
+{
+    self.isLiveContent = TBPlaybackFlag(details[@"isLiveContent"]);
+    self.isPostLiveDvr = TBPlaybackFlag(details[@"isPostLiveDvr"]) || TBPlaybackFlag(broadcast[@"isPostLiveDvr"]);
+    id liveFlag = broadcast[@"isLiveNow"];
+    BOOL liveNow = TBPlaybackFlag(liveFlag);
+    BOOL explicitlyOffline = ([liveFlag isKindOfClass:[NSNumber class]] || [liveFlag isKindOfClass:[NSString class]]) && !liveNow;
+    id end = broadcast[@"endTimestamp"];
+    BOOL explicitEnd = [end isKindOfClass:[NSString class]] && [end length] > 0;
+    self.isLive = liveNow || TBPlaybackFlag(details[@"isLive"]);
+    BOOL finishedVideo = self.isLiveContent && (!self.isLive || explicitlyOffline) && !TBPlaybackFlag(details[@"isUpcoming"]) &&
+        ![self.status isEqualToString:@"LIVE_STREAM_OFFLINE"] && isfinite(self.lengthSeconds) && self.lengthSeconds > 0;
+    self.liveBroadcastEnded = !liveNow && (explicitEnd || self.isPostLiveDvr || finishedVideo);
+    if (self.liveBroadcastEnded) self.isLive = NO;
+}
 
 - (BOOL)isPlayable
 {

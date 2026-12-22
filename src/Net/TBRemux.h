@@ -36,6 +36,8 @@
 // An HLS media playlist listing the fragments as segments named "<n>.ts" / "<n>.aac"
 - (NSString *)mediaPlaylist;
 - (NSTimeInterval)durationOfFragment:(NSUInteger)index;
+// For an archived broadcast, the index must address the full recording within the advertised file.
+- (BOOL)coversRecordingDuration:(NSTimeInterval)duration;
 
 // One fragment, converted. Timestamps come out as the track's own time (plus a second of lead so nothing is negative).
 - (NSData *)transportStreamForFragment:(NSUInteger)index data:(NSData *)fragment error:(NSString **)error;

@@ -91,6 +91,7 @@
 "The local video proxy could not start." = "Lokální video proxy se nepodařilo spustit.";
 "The live stream has ended." = "Živý přenos skončil.";
 "The live stream has ended. Its recording may still be processing." = "Živý přenos skončil. Jeho záznam se možná ještě zpracovává.";
+"No compatible recording of this live stream could be loaded." = "Nepodařilo se načíst kompatibilní záznam tohoto živého přenosu.";
 "Replay" = "Přehrát znovu";
 "This live stream has not started yet." = "Tento živý přenos ještě nezačal.";
 

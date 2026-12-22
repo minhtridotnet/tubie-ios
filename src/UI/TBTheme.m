@@ -474,27 +474,6 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
     }];
 }
 
-- (UIImage *)replayIcon
-{
-    return [self cachedImage:@"replay" builder:^UIImage *{
-        return TBDrawImage(CGSizeMake(30, 30), ^(CGContextRef ctx) {
-            [[UIColor whiteColor] setStroke];
-            UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:CGPointMake(15, 15) radius:10 startAngle:-M_PI_2 endAngle:M_PI clockwise:YES];
-            arc.lineWidth = 3;
-            arc.lineCapStyle = kCGLineCapRound;
-            [arc stroke];
-            UIBezierPath *arrow = [UIBezierPath bezierPath];
-            [arrow moveToPoint:CGPointMake(1, 21)];
-            [arrow addLineToPoint:CGPointMake(5, 15)];
-            [arrow addLineToPoint:CGPointMake(11, 21)];
-            arrow.lineWidth = 3;
-            arrow.lineJoinStyle = kCGLineJoinRound;
-            arrow.lineCapStyle = kCGLineCapRound;
-            [arrow stroke];
-        });
-    }];
-}
-
 - (UIImage *)fullscreenIconEnter:(BOOL)enter
 {
     NSString *key = enter ? @"fs-enter" : @"fs-exit";

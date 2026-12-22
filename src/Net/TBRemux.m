@@ -1,4 +1,5 @@
 #import "TBRemux.h"
+#import "TBMediaSelection.h"
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
@@ -266,6 +267,18 @@ typedef struct {
 {
     if (index >= self.fragments.count || !self.timescale) return 0;
     return (double)[(TBDashFragment *)self.fragments[index] duration] / self.timescale;
+}
+
+- (BOOL)coversRecordingDuration:(NSTimeInterval)duration
+{
+    NSTimeInterval total = 0;
+    for (NSUInteger i = 0; i < self.fragments.count; i++) {
+        TBDashFragment *fragment = self.fragments[i];
+        if (fragment.duration <= 0 || fragment.size <= 0 || fragment.offset < 0 ||
+            fragment.offset > self.format.contentLength || fragment.size > self.format.contentLength - fragment.offset) return NO;
+        total += [self durationOfFragment:i];
+    }
+    return [TBMediaSelection duration:total coversRecording:duration];
 }
 
 - (NSString *)mediaPlaylist

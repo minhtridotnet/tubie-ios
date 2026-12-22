@@ -1206,8 +1206,6 @@ static NSString *TBGenerateCPN(void)
     info.cpn = TBGenerateCPN();
 
     info.viewCount = (long long)TBDbl(details[@"viewCount"]);
-    info.isLive = TBBool(details[@"isLive"]);
-    info.isLiveContent = TBBool(details[@"isLiveContent"]);
     info.shortDescription = TBStr(details[@"shortDescription"]);
     info.thumbnailURL = TBThumbnailURL(details[@"thumbnail"]);
     NSDictionary *streaming = TBDict(response[@"streamingData"]);
@@ -1224,6 +1222,7 @@ static NSString *TBGenerateCPN(void)
         candidate.url = [TBPlayerClient directURLForFormat:format];
         candidate.itag = TBInt(format[@"itag"]);
         candidate.height = [TBPlayerClient progressiveHeightForFormat:format];
+        candidate.duration = TBDbl(format[@"approxDurationMs"]) / 1000.0;
         candidate.audioTrackId = TBStr(TBDict(format[@"audioTrack"])[@"id"]);
         candidate.audioRank = [TBMediaSelection audioRankForFormat:format trackRanks:trackRanks];
         info.bestAudioRank = MAX(info.bestAudioRank, candidate.audioRank);
@@ -1297,10 +1296,15 @@ static NSString *TBGenerateCPN(void)
     info.captionTracks = tracks;
     NSDictionary *micro = TBDict(TBDict(response[@"microformat"])[@"playerMicroformatRenderer"]);
     NSDictionary *broadcast = TBDict(micro[@"liveBroadcastDetails"]);
-    BOOL liveNow = TBBool(broadcast[@"isLiveNow"]);
-    info.liveBroadcastEnded = !liveNow && TBStr(broadcast[@"endTimestamp"]).length > 0;
-    if (info.liveBroadcastEnded) info.isLive = NO;
-    else if (liveNow) info.isLive = YES;
+    [info updateLiveStateWithDetails:details broadcast:broadcast];
+    if (info.liveBroadcastEnded) {
+        NSString *start = TBStr(broadcast[@"startTimestamp"]), *end = TBStr(broadcast[@"endTimestamp"]);
+        if ([start hasSuffix:@"Z"] && [end hasSuffix:@"Z"]) {
+            NSDate *startDate = TBDateFromISO(start), *endDate = TBDateFromISO(end);
+            if (startDate && endDate && info.lengthSeconds <= 0)
+                info.lengthSeconds = MAX(0, [endDate timeIntervalSinceDate:startDate]);
+        }
+    }
     info.publishDate = TBStr(micro[@"publishDate"]) ?: TBStr(micro[@"uploadDate"]);
     info.category = TBStr(micro[@"category"]);
     return info;

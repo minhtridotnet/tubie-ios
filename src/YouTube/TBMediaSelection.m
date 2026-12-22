@@ -130,6 +130,38 @@ static NSDictionary *TBParseAttributes(NSString *list)
     return YES;
 }
 
++ (NSTimeInterval)completedPlaylistDuration:(NSString *)text
+{
+    if (![[text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] hasPrefix:@"#EXTM3U"]) return 0;
+    NSTimeInterval total = 0, pending = 0;
+    BOOL ended = NO;
+    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (!line.length) continue;
+        if ([line isEqualToString:@"#EXT-X-ENDLIST"]) { ended = YES; continue; }
+        if ([line hasPrefix:@"#EXTINF:"]) {
+            if (ended || pending > 0) return 0;
+            NSString *value = [[line substringFromIndex:8] componentsSeparatedByString:@","].firstObject;
+            NSScanner *scanner = [NSScanner scannerWithString:value ?: @""];
+            if (![scanner scanDouble:&pending] || ![scanner isAtEnd] || !isfinite(pending) || pending <= 0) return 0;
+        } else if (![line hasPrefix:@"#"]) {
+            if (ended || pending <= 0) return 0;
+            total += pending;
+            if (!isfinite(total)) return 0;
+            pending = 0;
+        }
+    }
+    return ended && pending == 0 ? total : 0;
+}
+
++ (BOOL)duration:(NSTimeInterval)duration coversRecording:(NSTimeInterval)expected
+{
+    if (!isfinite(duration) || duration <= 0) return NO;
+    if (!isfinite(expected) || expected <= 0) return YES;
+    // Player metadata is rounded, and audio/video may differ by a few seconds.
+    return duration >= expected - MIN(expected * 0.1, MAX(5.0, expected * 0.005));
+}
+
 + (BOOL)legacyAVCLevelSupported:(NSString *)codecs oldDevice:(BOOL)oldDevice
 {
     for (NSString *raw in [codecs componentsSeparatedByString:@","]) {

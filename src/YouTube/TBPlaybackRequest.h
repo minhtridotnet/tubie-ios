@@ -17,11 +17,12 @@
 @end
 
 @interface TBPlayback (RequestSupport)
-+ (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent
++ (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent recording:(BOOL)recording duration:(NSTimeInterval)duration
                 completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion;
 + (NSError *)errorForInfo:(TBPlayerInfo *)info;
 + (NSError *)noMP4Error;
 + (NSError *)badPlaylistError;
++ (NSError *)recordingErrorProcessing:(BOOL)processing;
 + (BOOL)patchDashFormatsIn:(TBPlayerInfo *)info withResolverFormats:(NSDictionary *)formats;
 + (NSArray *)remuxVariantsForInfo:(TBPlayerInfo *)info;
 @end

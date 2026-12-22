@@ -9,8 +9,8 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
 
-// Validate only the first compatible legacy rendition and its audio group before playback. Other
-// qualities are checked by the media proxy as they are selected, avoiding a request for every live rendition.
+// Validate the first compatible rendition and audio group for legacy devices or finished broadcasts.
+// Other qualities are checked by the media proxy when selected, avoiding a request for every rendition.
 @interface TBHLSFetch : NSObject
 @property (nonatomic, copy) void (^completion)(NSArray *variants, NSArray *audio, NSError *error);
 @property (nonatomic, strong) TBHTTPTask *outer;
@@ -23,7 +23,10 @@
 @property (nonatomic, strong) NSMutableSet *badGroups;
 @property (nonatomic) NSUInteger next;
 @property (nonatomic) BOOL finished;
-+ (TBHTTPTask *)fetchURL:(NSString *)url userAgent:(NSString *)userAgent
+@property (nonatomic) BOOL recording;
+@property (nonatomic) NSTimeInterval expectedDuration;
+@property (nonatomic) NSTimeInterval selectedDuration;
++ (TBHTTPTask *)fetchURL:(NSString *)url userAgent:(NSString *)userAgent recording:(BOOL)recording duration:(NSTimeInterval)duration
               completion:(void (^)(NSArray *, NSArray *, NSError *))completion;
 - (void)cancel;
 - (void)loadMaster:(NSString *)url;
@@ -34,12 +37,14 @@
 
 @implementation TBHLSFetch
 
-+ (TBHTTPTask *)fetchURL:(NSString *)url userAgent:(NSString *)userAgent
++ (TBHTTPTask *)fetchURL:(NSString *)url userAgent:(NSString *)userAgent recording:(BOOL)recording duration:(NSTimeInterval)duration
               completion:(void (^)(NSArray *, NSArray *, NSError *))completion
 {
     TBHLSFetch *fetch = [[self alloc] init];
     fetch.completion = completion;
     fetch.userAgent = userAgent;
+    fetch.recording = recording;
+    fetch.expectedDuration = duration;
     NSMutableDictionary *headers = [@{@"Accept": @"application/vnd.apple.mpegurl, application/x-mpegURL, */*"} mutableCopy];
     if (userAgent.length) headers[@"User-Agent"] = userAgent;
     fetch.headers = headers;
@@ -108,7 +113,7 @@
             return a.frameRate > b.frameRate ? NSOrderedAscending : (a.frameRate < b.frameRate ? NSOrderedDescending : NSOrderedSame);
         }];
         self.variants = playable;
-        if (![UIDevice currentDevice].systemVersion.length || [UIDevice currentDevice].systemVersion.integerValue >= 10) {
+        if (!self.recording && (![UIDevice currentDevice].systemVersion.length || [UIDevice currentDevice].systemVersion.integerValue >= 10)) {
             if (playable.count) [self select:playable.firstObject];
             else [self finish:nil audio:nil error:[TBPlayback badPlaylistError]];
         } else [self checkNext];
@@ -133,11 +138,15 @@
         self.inner = nil;
         if (error) { [self finish:nil audio:nil error:error]; return; }
         NSString *text = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
-        if (status != 200 || ![TBMediaSelection legacyPlaylistIsCompatible:text baseURL:finalURL]) {
+        BOOL legacy = [UIDevice currentDevice].systemVersion.integerValue < 10;
+        NSTimeInterval duration = self.recording ? [TBMediaSelection completedPlaylistDuration:text] : 0;
+        if (status != 200 || (legacy && ![TBMediaSelection legacyPlaylistIsCompatible:text baseURL:finalURL ?: [NSURL URLWithString:variant.url]]) ||
+            (self.recording && ![TBMediaSelection duration:duration coversRecording:self.expectedDuration])) {
             [self.badURLs addObject:variant.url];
             [self checkNext];
             return;
         }
+        self.selectedDuration = duration;
         for (TBAudioRendition *r in self.audio) {
             if (r.url.length && [r.groupId isEqualToString:variant.audioGroup]) {
                 [self checkAudio:r variant:variant];
@@ -155,7 +164,10 @@
         self.inner = nil;
         if (error) { [self finish:nil audio:nil error:error]; return; }
         NSString *text = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
-        if (status != 200 || ![TBMediaSelection legacyPlaylistIsCompatible:text baseURL:finalURL]) {
+        BOOL legacy = [UIDevice currentDevice].systemVersion.integerValue < 10;
+        NSTimeInterval expected = self.expectedDuration > 0 ? self.expectedDuration : self.selectedDuration;
+        if (status != 200 || (legacy && ![TBMediaSelection legacyPlaylistIsCompatible:text baseURL:finalURL ?: [NSURL URLWithString:audio.url]]) ||
+            (self.recording && ![TBMediaSelection duration:[TBMediaSelection completedPlaylistDuration:text] coversRecording:expected])) {
             [self.badGroups addObject:audio.groupId];
             [self checkNext];
             return;
@@ -174,6 +186,12 @@
         [usable addObject:v];
     }
     selected.legacyValidated = YES;
+    if (self.recording) {
+        NSTimeInterval duration = self.expectedDuration > 0 ? self.expectedDuration : self.selectedDuration;
+        // Other qualities are checked for a complete recording by the proxy if the user selects them.
+        for (TBVariant *v in usable) v.recordingDuration = duration;
+        for (TBAudioRendition *audio in self.audio) audio.recordingDuration = duration;
+    }
     [usable sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
         if (a == b) return NSOrderedSame;
         if ([a qualityLines] != [b qualityLines]) return [a qualityLines] > [b qualityLines] ? NSOrderedAscending : NSOrderedDescending;
@@ -216,9 +234,9 @@
     return YES;
 }
 
-+ (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion
++ (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent recording:(BOOL)recording duration:(NSTimeInterval)duration completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion
 {
-    return [TBHLSFetch fetchURL:url userAgent:userAgent completion:completion];
+    return [TBHLSFetch fetchURL:url userAgent:userAgent recording:recording duration:duration completion:completion];
 }
 
 #pragma mark - Sources
@@ -231,6 +249,12 @@
     if ([status isEqualToString:@"LIVE_STREAM_OFFLINE"]) return TBMakeError(TBErrorOffline, info.statusReason.length ? info.statusReason : L(@"This live stream has not started yet."));
     if (info.statusReason.length) return TBMakeError(TBErrorRestricted, info.statusReason);
     return TBMakeError(TBErrorAPI, L(@"This video cannot be played."));
+}
+
++ (NSError *)recordingErrorProcessing:(BOOL)processing
+{
+    return processing ? TBMakeError(TBErrorOffline, L(@"The live stream has ended. Its recording may still be processing.")) :
+        TBMakeError(TBErrorAPI, L(@"No compatible recording of this live stream could be loaded."));
 }
 
 // Keep all stream selection and network requests in a dedicated request object. The outer task owns
@@ -249,7 +273,13 @@
 + (TBHTTPTask *)recordingForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive
                        completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
 {
-    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO live:NO excluding:nil recordingOnly:YES minimumAudioRank:TBAudioDescriptive completion:completion];
+    return [self recordingForVideo:videoId preferProgressive:preferProgressive excluding:nil completion:completion];
+}
+
++ (TBHTTPTask *)recordingForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive
+                       excluding:(NSSet *)failedSelections completion:(void (^)(TBPlaybackSource *source, NSError *error))completion
+{
+    return [self resolveVideo:videoId preferProgressive:preferProgressive mp4Only:NO live:NO excluding:failedSelections recordingOnly:YES minimumAudioRank:TBAudioDescriptive completion:completion];
 }
 
 + (TBHTTPTask *)resolveVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive mp4Only:(BOOL)mp4Only live:(BOOL)live excluding:(NSSet *)failedSelections recordingOnly:(BOOL)recordingOnly minimumAudioRank:(TBAudioRank)minimumAudioRank
@@ -349,7 +379,10 @@
     for (TBVariant *v in ordered) if (v.audioGroup.length) [groupsUsed addObject:v.audioGroup];
     for (TBAudioRendition *r in audio) {
         if (![groupsUsed containsObject:r.groupId] || [groupsWritten containsObject:r.groupId]) continue;
-        NSString *proxied = r.dash ? [proxy proxyURLForDashFormat:r.dash] : [proxy proxyURLForURL:[NSURL URLWithString:r.url] userAgent:r.mediaUserAgent];
+        NSString *proxied;
+        if (r.dash) proxied = [proxy proxyURLForDashFormat:r.dash];
+        else if (r.recordingDuration > 0 && r.url.length) proxied = [proxy proxyURLForRecordingPlaylist:[NSURL URLWithString:r.url] userAgent:r.mediaUserAgent duration:r.recordingDuration];
+        else proxied = [proxy proxyURLForURL:[NSURL URLWithString:r.url] userAgent:r.mediaUserAgent];
         if ((r.url.length || r.dash) && !proxied) continue;
         NSString *name = [[(r.name ?: @"Default") stringByReplacingOccurrencesOfString:@"\"" withString:@"'"] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
         [text appendFormat:@"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"%@\",NAME=\"%@\",DEFAULT=YES,AUTOSELECT=YES", r.groupId, name];
@@ -358,7 +391,10 @@
         [groupsWritten addObject:r.groupId];
     }
     for (TBVariant *v in ordered) {
-        NSString *proxied = v.dash ? [proxy proxyURLForDashFormat:v.dash] : [proxy proxyURLForURL:[NSURL URLWithString:v.url] userAgent:v.mediaUserAgent];
+        NSString *proxied;
+        if (v.dash) proxied = [proxy proxyURLForDashFormat:v.dash];
+        else if (v.recordingDuration > 0) proxied = [proxy proxyURLForRecordingPlaylist:[NSURL URLWithString:v.url] userAgent:v.mediaUserAgent duration:v.recordingDuration];
+        else proxied = [proxy proxyURLForURL:[NSURL URLWithString:v.url] userAgent:v.mediaUserAgent];
         if (!proxied) continue;
         [text appendFormat:@"#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%ld", (long)MAX(v.bandwidth, (NSInteger)100000)];
         if (v.width > 0 && v.height > 0) [text appendFormat:@",RESOLUTION=%ldx%ld", (long)v.width, (long)v.height];

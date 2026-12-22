@@ -9,5 +9,8 @@
 + (BOOL)codecs:(NSString *)codecs requireVideo:(BOOL)video requireAudio:(BOOL)audio;
 + (BOOL)legacyAVCLevelSupported:(NSString *)codecs oldDevice:(BOOL)oldDevice;
 + (BOOL)legacyPlaylistIsCompatible:(NSString *)text baseURL:(NSURL *)base;
+// A closed HLS media playlist with complete positive-length segments, or zero if incomplete.
++ (NSTimeInterval)completedPlaylistDuration:(NSString *)text;
++ (BOOL)duration:(NSTimeInterval)duration coversRecording:(NSTimeInterval)expected;
 + (NSArray *)variantsFromMaster:(NSString *)text baseURL:(NSURL *)base audioRenditions:(NSArray **)renditions;
 @end
