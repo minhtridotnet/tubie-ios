@@ -6,7 +6,8 @@
 // Any API newer than the iOS 5.0 deployment target is a hard error in files that include this header.
 #pragma clang diagnostic error "-Wunguarded-availability"
 
-#define L(key) NSLocalizedString((key), nil)
+NSString *TBLocalizedString(NSString *key);
+#define L(key) TBLocalizedString((key))
 #define TBIsPad() (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad)
 #define TBLog(fmt, ...) NSLog((@"[Tubie] " fmt), ##__VA_ARGS__)
 

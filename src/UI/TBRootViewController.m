@@ -104,7 +104,7 @@
 
 - (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation
 {
-    return TBIsPad() || orientation != UIInterfaceOrientationPortraitUpsideDown;
+    return TBIsPad() || orientation == UIInterfaceOrientationPortrait;
 }
 
 - (BOOL)shouldAutorotate
@@ -114,7 +114,7 @@
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations
 {
-    return TBIsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskAllButUpsideDown;
+    return TBIsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskPortrait;
 }
 
 @end

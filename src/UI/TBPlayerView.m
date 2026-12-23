@@ -899,6 +899,12 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     return YES;
 }
 
+- (void)showNotice:(NSString *)text
+{
+    [self showHUD:text];
+    self.hudTimer = [NSTimer scheduledTimerWithTimeInterval:1.8 target:self selector:@selector(fadeHUD) userInfo:nil repeats:NO];
+}
+
 - (void)showHUD:(NSString *)text
 {
     self.hudGeneration++;
@@ -907,7 +913,8 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     [self.hudLabel.layer removeAllAnimations];
     self.hudLabel.text = text;
     [self.hudLabel sizeToFit];
-    CGFloat w = self.hudLabel.bounds.size.width + 28, h = 34;
+    CGFloat w = MIN(MAX(1, self.bounds.size.width - 12), self.hudLabel.bounds.size.width + 28), h = 34;
+    self.hudLabel.adjustsFontSizeToFitWidth = YES;
     self.hudLabel.frame = CGRectMake(floor((self.bounds.size.width - w) / 2), floor((self.bounds.size.height - h) / 2), w, h);
     self.hudLabel.hidden = NO;
     self.hudLabel.alpha = 1;

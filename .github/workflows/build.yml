@@ -30,6 +30,9 @@ jobs:
           /tmp/check-playback-request
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_studio.m src/YouTube/TBStudioReports.m -o /tmp/check-studio
           /tmp/check-studio
+      - name: Verify bundled language files
+        run: |
+          plutil -lint Resources/en.lproj/Localizable.strings Resources/cs.lproj/Localizable.strings Resources/vi.lproj/Localizable.strings
       - name: Verify comment attachment metadata
         run: |
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_comment_attachment.m src/YouTube/TBCommentAttachment.m -o /tmp/check-comment-attachment
@@ -241,6 +244,9 @@ jobs:
           for name in Tubie-LICENSE.txt THIRD-PARTY-NOTICES.txt mbedtls-LICENSE.txt PSTCollectionView-LICENSE.txt libwebp-LICENSE.txt Mozilla-MPL-2.0.txt licenses.html; do
             test -s "$APP/licenses/$name"
           done
+          for language in en cs vi; do
+            test -s "$APP/$language.lproj/Localizable.strings"
+          done
           test -s "$APP/cacert.pem"
           test "$(tr -d '\r\n' < "$APP/BuildRevision.txt")" = "${GITHUB_SHA:0:7}"
           python3 - "$APP/Info.plist" <<'PY'
@@ -250,6 +256,7 @@ jobs:
               control = dict(line.strip().split(': ', 1) for line in f if ': ' in line)
           with open(sys.argv[1], 'rb') as f:
               info = plistlib.load(f)
+          assert {'en', 'cs', 'vi'}.issubset(info['CFBundleLocalizations'])
           assert info['CFBundleIdentifier'] == control['Package']
           assert info['CFBundleShortVersionString'] == info['CFBundleVersion'] == control['Version']
           PY

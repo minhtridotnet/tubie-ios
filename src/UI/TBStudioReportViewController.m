@@ -31,6 +31,16 @@ static NSString *Value(NSString *key,id value){if([key isEqualToString:@"average
 - (void)accountChanged {if(self.comparison){self.rows=@[];self.comparison=nil;self.report=@{@"error":L(@"Reopen this report after changing accounts.")};[self.tableView reloadData];}else [self reload];}
 - (void)reload {[_task cancel];self.rows=nil;self.report=nil;self.loading=YES;NSUInteger generation=++self.generation;[self.tableView reloadData];__weak TBStudioReportViewController *weakSelf=self;self.task=[TBStudio reportForDimension:self.dimension days:self.days video:self.videoId completion:^(NSDictionary *report){TBStudioReportViewController *s=weakSelf;if(!s || s.generation!=generation)return;s.task=nil;s.loading=NO;s.report=report;s.rows=TBArr(report[@"rows"]);[s.tableView reloadData];}];}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return MAX((NSUInteger)1,self.rows.count);}
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooterHeight:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooter:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if(self.loading)return L(@"Loading…");if(self.report[@"error"])return self.report[@"error"];
     if(self.comparison){NSString *last=TBStr(TBDict([TBArr(self.comparison[@"daily"]) lastObject])[@"day"]) ?: @"—";return [NSString stringWithFormat:L(@"Current: %@ – %@\nPrevious: %@ – %@\nMatching available days are compared; recent reports can be delayed."),self.comparison[@"startDate"] ?: @"—",last,self.comparison[@"previousStartDate"] ?: @"—",self.comparison[@"previousEndDate"] ?: @"—"];}

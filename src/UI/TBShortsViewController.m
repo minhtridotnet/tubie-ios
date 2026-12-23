@@ -1,4 +1,5 @@
 #import "TBPlaybackLog.h"
+#import "TBNowPlaying.h"
 #import "TBShortsViewController.h"
 #import "TBNavigator.h"
 #import "TBPlayback.h"
@@ -6,6 +7,7 @@
 #import "TBMediaProxy.h"
 #import "TBImageLoader.h"
 #import "TBSettings.h"
+#import "TBMiniPlayer.h"
 #import "TBTheme.h"
 #import "TBUtils.h"
 #import "TBModern.h"
@@ -68,6 +70,8 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 @property (nonatomic) BOOL holdingFast;
 @property (nonatomic) BOOL inBackground;
 @property (nonatomic) BOOL visible;
+@property (nonatomic, strong) id miniSuspensionToken;
+@property (nonatomic) BOOL leavingShorts;
 @property (nonatomic) NSTimeInterval holdProbeStart;
 @property (nonatomic) NSTimeInterval holdProbePosition;
 @end
@@ -88,6 +92,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 - (void)dealloc
 {
     [self teardown];
+    [self restoreMiniPlayer];
 }
 
 - (void)viewDidLoad
@@ -232,6 +237,10 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 {
     [super viewWillAppear:animated];
     self.visible = YES;
+    if (!self.miniSuspensionToken) self.miniSuspensionToken = [[NSObject alloc] init];
+    [[TBMiniPlayer shared] suspendForShorts:self.miniSuspensionToken];
+    TBUpdateNowPlaying([self current], self);
+    [self applyPlaybackIntent];
     [self gestureSettingsChanged];
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationFade];
     [UIApplication sharedApplication].idleTimerDisabled = [TBSettings keepScreenOn];
@@ -241,6 +250,8 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 {
     [super viewWillDisappear:animated];
     self.visible = NO;
+    self.leavingShorts = self.isBeingDismissed;
+    [self.player pause];
     [self resetPageTransition];
     [self cancelTap];
     [self endFastHold];
@@ -248,9 +259,25 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     [UIApplication sharedApplication].idleTimerDisabled = NO;
 }
 
-- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation { return TBIsPad() || orientation != UIInterfaceOrientationPortraitUpsideDown; }
+- (void)viewDidDisappear:(BOOL)animated
+{
+    [super viewDidDisappear:animated];
+    if (self.leavingShorts || !self.presentingViewController) {
+        [self teardown];
+        [self restoreMiniPlayer];
+    }
+}
+
+- (void)restoreMiniPlayer
+{
+    if (!self.miniSuspensionToken) return;
+    [[TBMiniPlayer shared] resumeAfterShorts:self.miniSuspensionToken];
+    self.miniSuspensionToken = nil;
+}
+
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation { return TBIsPad() || orientation == UIInterfaceOrientationPortrait; }
 - (BOOL)shouldAutorotate { return YES; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return TBIsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskAllButUpsideDown; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return TBIsPad() ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskPortrait; }
 
 // iOS 7 and newer (never called on iOS 6): no status bar over the video
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -329,6 +356,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     self.messageLabel.hidden = YES;
     self.progressBar.frame = CGRectMake(0, 0, 0, 3);
     self.titleLabel.text = video.title ?: @"";
+    if (self.visible) TBUpdateNowPlaying(video, self);
     [self.channelButton setTitle:video.channelName.length ? [@"@ " stringByAppendingString:video.channelName] : @"" forState:UIControlStateNormal];
     self.viewsLabel.text = video.viewsText ?: @"";
     self.counterLabel.text = self.videos.count > 1 ? [NSString stringWithFormat:@"%lu / %lu", (unsigned long)self.index + 1, (unsigned long)self.videos.count] : @"";
@@ -358,6 +386,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
         if (source.info.title.length) { video.title = source.info.title; s.titleLabel.text = video.title; }
         if (source.info.author.length) { video.channelName = source.info.author; [s.channelButton setTitle:[@"@ " stringByAppendingString:video.channelName] forState:UIControlStateNormal]; }
         if (source.info.channelId.length) video.channelId = source.info.channelId;
+        if (s.visible) TBUpdateNowPlaying(video, s);
         if (!video.viewsText.length && source.info.viewCount > 0) { video.viewsText = [NSString stringWithFormat:L(@"%@ views"), [TBUtils formatCount:(NSInteger)MIN(source.info.viewCount, (long long)NSIntegerMax)]]; s.viewsLabel.text = video.viewsText; }
         [s.view setNeedsLayout];
         NSString *title = nil;
@@ -468,6 +497,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 - (void)teardown
 {
     self.visible = NO;
+    TBClearNowPlaying(self);
     [self resetPageTransition];
     self.loadGeneration++;
     [self.loadTask cancel]; self.loadTask = nil;
@@ -557,7 +587,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 
 - (void)tick
 {
-    if (self.view.window) {
+    if (self.visible && self.view.window) {
         [UIApplication sharedApplication].idleTimerDisabled = !self.paused && [TBSettings keepScreenOn];
         if (self.player && ((AVPlayerLayer *)self.videoView.layer).player != self.player) {
             ((AVPlayerLayer *)self.videoView.layer).player = self.player;
@@ -605,7 +635,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 
 - (void)applyPlaybackIntent
 {
-    if (!self.item || self.paused || self.inBackground) [self.player pause];
+    if (!self.visible || !self.item || self.paused || self.inBackground) [self.player pause];
     else if (self.holdingFast) self.player.rate = 2.0f;
     else [self.player play];
 }
@@ -769,7 +799,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 - (void)closeTapped
 {
     [self teardown];
-    [self dismissViewControllerAnimated:YES completion:nil];
+    [self dismissViewControllerAnimated:YES completion:^{ [self restoreMiniPlayer]; }];
 }
 
 - (void)channelTapped

@@ -48,6 +48,8 @@
 - (CGRect)videoRectInView:(UIView *)view;
 - (void)animateExpansionOfSession:(TBPlaybackSession *)session toView:(UIView *)view animations:(dispatch_block_t)animations completion:(dispatch_block_t)completion;
 - (void)finishExpansionOfSession:(TBPlaybackSession *)session; // hide the bar after the watch surface attaches
+- (void)suspendForShorts:(id)token;
+- (void)resumeAfterShorts:(id)token;
 - (void)dismiss;                                     // stop and clear
 
 @end

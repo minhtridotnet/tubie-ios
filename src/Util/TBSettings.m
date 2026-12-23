@@ -8,12 +8,34 @@ NSString * const TBQualityAuto = @"auto";
 
 @implementation TBSettings
 
++ (NSArray *)supportedLanguages
+{
+    static NSArray *languages;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *available = [NSMutableArray array];
+        NSBundle *bundle = [NSBundle mainBundle];
+        for (NSString *code in bundle.localizations) {
+            NSString *directory = [bundle.resourcePath stringByAppendingPathComponent:[code stringByAppendingPathExtension:@"lproj"]];
+            NSString *path = [directory stringByAppendingPathComponent:@"Localizable.strings"];
+            if (path && [[NSFileManager defaultManager] fileExistsAtPath:path]) [available addObject:code];
+        }
+        [available sortUsingSelector:@selector(compare:)];
+        if ([available containsObject:@"en"]) {
+            [available removeObject:@"en"];
+            [available insertObject:@"en" atIndex:0];
+        }
+        languages = [available copy];
+    });
+    return languages;
+}
+
 + (NSString *)deviceLanguage
 {
     NSString *language = [[NSLocale preferredLanguages] firstObject];
     NSString *code = [[language componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"-_"]] firstObject];
     if (!code.length) code = [[NSLocale currentLocale] objectForKey:NSLocaleLanguageCode];
-    return code.length ? code : @"en";
+    return [[self supportedLanguages] containsObject:code ?: @""] ? code : @"en";
 }
 
 + (NSString *)deviceRegion
@@ -158,8 +180,16 @@ NSString * const TBQualityAuto = @"auto";
 
 #pragma mark - Content
 
-+ (NSString *)contentLanguage { return [DEF stringForKey:@"contentLanguage"] ?: [self deviceLanguage]; }
-+ (void)setContentLanguage:(NSString *)value { [DEF setObject:value ?: [self deviceLanguage] forKey:@"contentLanguage"]; [self notify]; }
++ (NSString *)contentLanguage
+{
+    NSString *code = [DEF stringForKey:@"contentLanguage"];
+    return [[self supportedLanguages] containsObject:code ?: @""] ? code : [self deviceLanguage];
+}
++ (void)setContentLanguage:(NSString *)value
+{
+    [DEF setObject:[[self supportedLanguages] containsObject:value ?: @""] ? value : [self deviceLanguage] forKey:@"contentLanguage"];
+    [self notify];
+}
 
 + (NSString *)contentRegion { return [DEF stringForKey:@"contentRegion"] ?: [self deviceRegion]; }
 + (void)setContentRegion:(NSString *)value { [DEF setObject:value ?: [self deviceRegion] forKey:@"contentRegion"]; [self notify]; }

@@ -1,5 +1,6 @@
 #import "TBWatchQueue.h"
 #import "TBPlaybackLog.h"
+#import "TBNowPlaying.h"
 #import "TBWatchViewController.h"
 #import "TBPlayerView.h"
 #import "TBMiniPlayer.h"
@@ -284,6 +285,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL descriptionExpanded;
 @property (nonatomic) BOOL commentsExpanded;
 @property (nonatomic, strong) TBCommentsViewController *commentsPanel;
+@property (nonatomic, strong) UIView *commentsContainer;
+@property (nonatomic) NSUInteger captionGeneration;
 @property (nonatomic) double pendingSeek;
 @property (nonatomic) NSInteger automaticReloads;
 @property (nonatomic) NSInteger archiveRenditionRetries;
@@ -451,6 +454,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     [super viewWillAppear:animated];
     self.watchVisible = YES;
+    [self.view setNeedsLayout];
     [[UIApplication sharedApplication] setStatusBarStyle:UIStatusBarStyleBlackOpaque animated:animated];
     [self updateStatusBar];
     [self updateIdleTimer];
@@ -495,6 +499,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     [super viewWillDisappear:animated];
     self.watchVisible = NO;
+    [self.commentsPanel hideInlinePanel];
+    self.commentsContainer.hidden = YES;
     [self cancelAutoplay];
     [self.playerView stopVolumeObservation];
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
@@ -571,7 +577,19 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.frame = playerFrame;
     self.playerView.topInset = fills ? statusBar : 0;
     self.tableView.frame = CGRectMake(0, CGRectGetMaxY(playerFrame), leftWidth, MAX(0, b.size.height - CGRectGetMaxY(playerFrame)));
-    self.tableView.hidden = fills;
+    self.tableView.hidden = fills || self.commentsExpanded;
+    if (self.commentsContainer) {
+        self.commentsContainer.frame = self.tableView.frame;
+        CGRect room = self.commentsContainer.bounds;
+        self.commentsPanel.inlineNavigationView.frame = CGRectMake(0, 0, room.size.width, 40);
+        self.commentsPanel.view.frame = CGRectMake(0, 40, room.size.width, MAX(0, room.size.height - 40));
+        BOOL visible = self.commentsExpanded && !fills && self.watchVisible;
+        if (visible != !self.commentsContainer.hidden) {
+            self.commentsContainer.hidden = !visible;
+            if (visible) [self.commentsPanel showInlinePanel];
+            else [self.commentsPanel hideInlinePanel];
+        }
+    }
     self.relatedTable.hidden = !split;
     self.relatedTable.frame = CGRectMake(leftWidth, statusBar, MAX(0, b.size.width - leftWidth), MAX(0, b.size.height - statusBar));
     if (changed || (!fills && fabs(oldWidth - leftWidth) > 0.5)) [self reloadWatchTables];
@@ -598,10 +616,13 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (!self.commentsPanel) return;
     [self.commentsPanel hideInlinePanel];
     [self.commentsPanel willMoveToParentViewController:nil];
+    [self.commentsContainer removeFromSuperview];
+    self.commentsContainer = nil;
     [self.commentsPanel.view removeFromSuperview];
     [self.commentsPanel removeFromParentViewController];
     self.commentsPanel = nil;
     self.commentsExpanded = NO;
+    self.tableView.hidden = [self videoFillsScreen];
 }
 
 - (void)reloadWatchTables
@@ -650,6 +671,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (self.view.window && !self.inBackground) [self.playerView startVolumeObservation];
     [[TBMiniPlayer shared] dismiss];   // a fresh video replaces anything still floating in the mini player
     self.video = video;
+    [self updateNowPlaying];
     self.relatedVisible = 0;
     self.relatedRetryAfter = 0;
     self.manualMP4 = NO;
@@ -1228,6 +1250,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.requestedChannelId = nil;
     [self.votesTask cancel]; self.votesTask = nil;
     [self.sponsorTask cancel]; self.sponsorTask = nil;
+    self.captionGeneration++;
     [self.captionsTask cancel]; self.captionsTask = nil;
     [self.captionsInfoTask cancel]; self.captionsInfoTask = nil;
     [self.ratingTask cancel]; self.ratingTask = nil;
@@ -1240,8 +1263,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.player = nil;
     self.player = nil;
     self.source = nil;
-    Class center = NSClassFromString(@"MPNowPlayingInfoCenter");
-    if (center && !self.handedOffPlayback) [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
+    if (!self.handedOffPlayback) TBClearNowPlaying(self);
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
@@ -1958,6 +1980,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.playerView layoutIfNeeded];
     self.tableView.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height * progress);
     self.relatedTable.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height * progress);
+    self.commentsContainer.transform = self.tableView.transform;
+    self.commentsContainer.alpha = 1 - progress;
     self.tableView.alpha = 1 - progress;
     self.relatedTable.alpha = 1 - progress;
 }
@@ -1973,6 +1997,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         self.relatedTable.transform = CGAffineTransformIdentity;
         self.tableView.alpha = 1;
         self.relatedTable.alpha = 1;
+        self.commentsContainer.transform = CGAffineTransformIdentity;
+        self.commentsContainer.alpha = 1;
         self.captionLabel.alpha = 1;
         self.skipLabel.alpha = 1;
     } completion:^(BOOL finished) {
@@ -2035,48 +2061,63 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.captionLabel.hidden = YES;
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
+    if (self.captionsInfoTask && !self.source.info.captionTracks.count) return;
     if (!self.source.info.captionTracks.count && !self.source.isLive && !self.captionsInfoFetched) {
         self.captionsInfoFetched = YES;
         [self.captionsInfoTask cancel];
+        NSUInteger generation = ++self.captionGeneration;
         self.captionsInfoTask = [TBInnertube player:videoId client:TBClientIOS completion:^(TBPlayerInfo *iosInfo, NSError *error) {
             TBWatchViewController *s = weakSelf;
-            if (!s || ![s.video.videoId isEqualToString:videoId] || !s.source.info) return;
+            if (!s || generation != s.captionGeneration || ![s.video.videoId isEqualToString:videoId] || !s.source.info) return;
             s.captionsInfoTask = nil;
             if (iosInfo.captionTracks.count) {
                 s.source.info.captionTracks = iosInfo.captionTracks;
                 [s reloadWatchTables];
                 [s loadCaptions];
+            } else if (error && [TBSettings captionsEnabled]) {
+                [s.playerView showNotice:L(@"The captions could not be loaded.")];
+                TBPlaybackLog(@"Caption metadata: %@", error.localizedDescription);
             }
         }];
         return;
     }
     TBCaptionTrack *track = [TBCaptions preferredTrackIn:self.source.info.captionTracks];
-    self.captionTrack = track;
-    if (!track) return;
-    [self.captionsTask cancel];
-    self.captionsTask = [TBCaptions loadTrack:track completion:^(NSArray *cues, NSError *error) {
-        TBWatchViewController *s = weakSelf;
-        if (!s || ![s.video.videoId isEqualToString:videoId]) return;
-        s.captionsTask = nil;
-        s.captionCues = cues;
-        if (error) TBPlaybackLog(@"Captions: %@", error.localizedDescription);
-    }];
+    [self applyCaptionTrack:track notify:track != nil];
 }
 
 - (void)selectCaptionTrack:(TBCaptionTrack *)track
 {
+    [self applyCaptionTrack:track notify:YES];
+}
+
+- (void)applyCaptionTrack:(TBCaptionTrack *)track notify:(BOOL)notify
+{
+    NSUInteger generation = ++self.captionGeneration;
+    [self.captionsInfoTask cancel];
+    self.captionsInfoTask = nil;
+    [self.captionsTask cancel];
+    self.captionsTask = nil;
     self.captionTrack = track;
     self.captionCues = nil;
     self.captionLabel.hidden = YES;
-    if (!track) return;
+    if (!track) {
+        if (notify) [self.playerView showNotice:L(@"Captions off")];
+        return;
+    }
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
-    [self.captionsTask cancel];
     self.captionsTask = [TBCaptions loadTrack:track completion:^(NSArray *cues, NSError *error) {
         TBWatchViewController *s = weakSelf;
-        if (!s || ![s.video.videoId isEqualToString:videoId]) return;
+        if (!s || generation != s.captionGeneration || ![s.video.videoId isEqualToString:videoId]) return;
         s.captionsTask = nil;
+        if (error || !cues.count) {
+            s.captionTrack = nil;
+            [s.playerView showNotice:L(@"The captions could not be loaded.")];
+            TBPlaybackLog(@"Captions: %@", error.localizedDescription ?: @"No cues");
+            return;
+        }
         s.captionCues = cues;
+        if (notify) [s.playerView showNotice:[NSString stringWithFormat:L(@"Captions: %@"), track.name ?: track.languageCode ?: L(@"On")]];
     }];
 }
 
@@ -2171,13 +2212,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)updateNowPlaying
 {
-    Class center = NSClassFromString(@"MPNowPlayingInfoCenter");
-    if (!center) return;
-    NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    if (self.video.title.length) info[MPMediaItemPropertyTitle] = self.video.title;
-    if (self.video.channelName.length) info[MPMediaItemPropertyArtist] = self.video.channelName;
-    if (self.video.lengthSeconds > 0) info[MPMediaItemPropertyPlaybackDuration] = @(self.video.lengthSeconds);
-    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
+    if (!self.handedOffPlayback) TBUpdateNowPlaying(self.video, self);
 }
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event
@@ -2484,7 +2519,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (size.width <= 0 || size.height <= 0) return;
     self.requestedFullscreenRotation = YES;
     if (size.width > size.height && UIInterfaceOrientationIsPortrait(self.interfaceOrientation))
-        TBModernRotateToOrientation(self, UIInterfaceOrientationLandscapeLeft);
+        TBModernRotateToOrientation(self, UIInterfaceOrientationLandscapeRight);
 }
 
 - (void)playerViewDidTapFullscreen:(TBPlayerView *)view
@@ -2555,6 +2590,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         }
         if ([action isEqualToString:@"loop"]) {
             self.loopVideo = !self.loopVideo;
+            [self.playerView showNotice:self.loopVideo ? L(@"Loop on") : L(@"Loop off")];
             if (self.loopVideo && self.ended) [self playerViewDidTapPlayPause:self.playerView];
             return;
         }
@@ -2703,7 +2739,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         case TBWatchSectionActions: return 1;
         case TBWatchSectionChannel: return 1;
         case TBWatchSectionChapters: return self.chapters.count ? 1 : 0;
-        case TBWatchSectionComments: return self.info ? (self.commentsExpanded ? 2 : 1) : 0;
+        case TBWatchSectionComments: return self.info ? 1 : 0;
         case TBWatchSectionQueue: return self.playQueue ? 1 + (self.playQueue.expanded ? (NSInteger)self.playQueue.items.count : 0) : 0;
         case TBWatchSectionRelated: return (NSInteger)self.relatedVisible;
         default: return 0;
@@ -2734,7 +2770,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         case TBWatchSectionActions: return 54;
         case TBWatchSectionChannel: return 60;
         case TBWatchSectionChapters: return 44;
-        case TBWatchSectionComments: return indexPath.row == 0 ? 44 : MIN(440, MAX(280, self.view.bounds.size.height * 0.55));
+        case TBWatchSectionComments: return 44;
         case TBWatchSectionQueue: return indexPath.row == 0 ? 54 : [TBVideoTableCell height];
         case TBWatchSectionRelated: return [TBVideoTableCell height];
         default: return 44;
@@ -2852,18 +2888,6 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             return cell;
         }
         case TBWatchSectionComments: {
-            if (indexPath.row == 1) {
-                UITableViewCell *panelCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-                panelCell.selectionStyle = UITableViewCellSelectionStyleNone;
-                [t styleCell:panelCell];
-                UIView *panel = self.commentsPanel.view;
-                panel.frame = panelCell.contentView.bounds;
-                panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                BOOL firstAttachment = panel.superview == nil;
-                [panelCell.contentView addSubview:panel];
-                if (firstAttachment) [self.commentsPanel didMoveToParentViewController:self];
-                return panelCell;
-            }
             UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
             [t styleCell:cell];
             NSString *count = self.info.commentCountText;
@@ -2905,7 +2929,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             cell.accessoryType = UITableViewCellAccessoryNone;
             id item = self.info.related[(NSUInteger)indexPath.row];
             if ([item isKindOfClass:[TBPlaylist class]]) [cell configureWithPlaylist:item];
-            else [cell configureWithVideo:item];
+            else [cell configureWithRelatedVideo:item];
             return cell;
         }
         default: return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -2950,15 +2974,26 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                             [s reloadWatchTables];
                         }
                     };
+                    comments.closeInlinePanel = ^{
+                        TBWatchViewController *s = weakSelf;
+                        if (!s) return;
+                        s.commentsExpanded = NO;
+                        [s.view setNeedsLayout];
+                        [s.view layoutIfNeeded];
+                    };
                     self.commentsPanel = comments;
+                    self.commentsContainer = [[UIView alloc] initWithFrame:self.tableView.frame];
+                    self.commentsContainer.clipsToBounds = YES;
+                    self.commentsContainer.hidden = YES;
                     [self addChildViewController:comments];
+                    [self.commentsContainer addSubview:comments.view];
+                    [self.commentsContainer addSubview:comments.inlineNavigationView];
+                    [self.view insertSubview:self.commentsContainer aboveSubview:self.tableView];
+                    [comments didMoveToParentViewController:self];
                 }
-                [self reloadWatchTables];
-                [self.commentsPanel showInlinePanel];
-            } else {
-                [self.commentsPanel hideInlinePanel];
-                [self reloadWatchTables];
             }
+            [self.view setNeedsLayout];
+            [self.view layoutIfNeeded];
             break;
         }
         case TBWatchSectionQueue:
@@ -2986,17 +3021,6 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         }
         default: break;
     }
-}
-
-- (void)tableView:(UITableView *)tableView didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
-{
-    if (indexPath.section == TBWatchSectionComments && indexPath.row == 1 && self.commentsPanel.view.superview == cell.contentView)
-        [self.commentsPanel hideInlinePanel];
-}
-
-- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
-{
-    if (indexPath.section == TBWatchSectionComments && indexPath.row == 1) [self.commentsPanel showInlinePanel];
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView

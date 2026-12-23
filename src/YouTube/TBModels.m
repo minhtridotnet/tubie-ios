@@ -215,7 +215,13 @@ long long TBNumberFromText(NSString *text)
             continue;
         }
         if (c == ' ' || c == 0xA0) continue;
-        if (c == 'K' || c == 'k') multiplier = 1000;
+        // Vietnamese YouTube abbreviates nghìn, triệu and tỷ as N, Tr and T.
+        NSString *tail = [[text substringFromIndex:i] lowercaseString];
+        NSString *unit = [[tail componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] firstObject];
+        if ([unit isEqualToString:@"n"] || [unit isEqualToString:@"nghìn"] || [unit isEqualToString:@"ngàn"]) multiplier = 1000;
+        else if ([unit isEqualToString:@"tr"] || [unit isEqualToString:@"triệu"]) multiplier = 1000000;
+        else if ([unit isEqualToString:@"t"] || [unit isEqualToString:@"tỷ"] || [unit isEqualToString:@"tỉ"]) multiplier = 1000000000;
+        else if (c == 'K' || c == 'k') multiplier = 1000;
         else if (c == 'M' || c == 'm') multiplier = 1000000;
         else if (c == 'B' || c == 'b') multiplier = 1000000000;
         // Czech: "tis." / "mil." / "mld."

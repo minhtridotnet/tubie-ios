@@ -420,3 +420,12 @@
 "Back to comments" = "Zpět ke komentářům";
 "The MP4 stream is unavailable." = "MP4 stream není dostupný.";
 "Loading..." = "Načítání...";
+
+"Captions off" = "Titulky vypnuty";
+"Captions: %@" = "Titulky: %@";
+"Loop off" = "Opakování vypnuto";
+"Loop on" = "Opakování zapnuto";
+"Next" = "Další";
+"Share" = "Sdílet";
+"The language applies to Tubie and YouTube titles. The region controls explore pages. Static GIFs use less memory; large animations use a still preview." = "Jazyk platí pro Tubie a názvy na YouTube. Oblast určuje obsah stránek pro objevování. Statické GIFy zabírají méně paměti; velké animace používají statický náhled.";
+"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\"." = "Toto zařízení dekóduje H.264 až do 1080p při 30 snímcích za sekundu; vyšší kvality nejsou v režimu „Automaticky“ použity.";

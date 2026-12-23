@@ -1,4 +1,5 @@
 #import "TBSettingsViewController.h"
+#import "TBAppDelegate.h"
 #import "TBDiagnosticsViewController.h"
 #import "TBChoiceViewController.h"
 #import "TBExternalOpen.h"
@@ -73,6 +74,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 @property (nonatomic, copy) NSString *cacheSizeText;
 @property (nonatomic, copy) NSString *connectionTestText;
 @property (nonatomic, strong) TBHTTPTask *testTask;
+@property (nonatomic) BOOL languageChanged;
 @property (nonatomic) BOOL signInAfterSecret;   // the secret was asked for on the way to signing in
 @end
 
@@ -106,12 +108,27 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    self.title = L(@"Settings");
     [self applyTheme];
     __weak TBSettingsViewController *weakSelf = self;
     [[TBImageLoader shared] diskUsage:^(unsigned long long bytes) {
         weakSelf.cacheSizeText = [TBUtils formatFileSize:bytes];
         [weakSelf.tableView reloadData];
     }];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if (self.languageChanged) {
+        self.languageChanged = NO;
+        TBAppDelegate *app = (TBAppDelegate *)[UIApplication sharedApplication].delegate;
+        __weak TBSettingsViewController *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            TBSettingsViewController *s = weakSelf;
+            if (s && s.navigationController.topViewController == s) [app reloadInterfaceLanguageFromSettings:s];
+        });
+    }
 }
 
 - (void)applyTheme
@@ -143,18 +160,31 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     return [NSString stringWithFormat:@"%@p", key];
 }
 
+// Interface and content languages are restricted to shipped translations.
 + (NSArray *)languages
+{
+    NSDictionary *names = @{@"en": @"English", @"cs": @"Čeština", @"vi": @"Tiếng Việt"};
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSString *code in [TBSettings supportedLanguages]) {
+        NSLocale *locale = [[NSLocale alloc] initWithLocaleIdentifier:code];
+        NSString *name = names[code] ?: [locale displayNameForKey:NSLocaleIdentifier value:code] ?: code;
+        [result addObject:@[code, name]];
+    }
+    return result;
+}
+
++ (NSArray *)captionLanguages
 {
     return @[ @[@"cs", @"Čeština"], @[@"sk", @"Slovenčina"], @[@"en", @"English"], @[@"de", @"Deutsch"], @[@"pl", @"Polski"], @[@"es", @"Español"],
               @[@"fr", @"Français"], @[@"it", @"Italiano"], @[@"pt", @"Português"], @[@"ru", @"Русский"], @[@"uk", @"Українська"], @[@"tr", @"Türkçe"],
-              @[@"ja", @"日本語"], @[@"ko", @"한국어"] ];
+              @[@"ja", @"日本語"], @[@"ko", @"한국어"], @[@"vi", @"Tiếng Việt"] ];
 }
 
 + (NSArray *)regions
 {
     return @[ @[@"CZ", @"Česko"], @[@"SK", @"Slovensko"], @[@"US", @"United States"], @[@"GB", @"United Kingdom"], @[@"DE", @"Deutschland"], @[@"AT", @"Österreich"],
               @[@"PL", @"Polska"], @[@"FR", @"France"], @[@"ES", @"España"], @[@"IT", @"Italia"], @[@"NL", @"Nederland"], @[@"SE", @"Sverige"],
-              @[@"UA", @"Україна"], @[@"JP", @"日本"], @[@"KR", @"한국"], @[@"BR", @"Brasil"], @[@"CA", @"Canada"], @[@"AU", @"Australia"] ];
+              @[@"UA", @"Україна"], @[@"JP", @"日本"], @[@"KR", @"한국"], @[@"BR", @"Brasil"], @[@"CA", @"Canada"], @[@"AU", @"Australia"], @[@"VN", @"Việt Nam"] ];
 }
 
 + (NSString *)nameForCode:(NSString *)code in:(NSArray *)list
@@ -186,7 +216,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     UIView *view=RetroSectionHeader([self tableView:tableView titleForHeaderInSection:section],tableView.bounds.size.width);
-    if([TBTheme shared].isDark)for(UILabel *label in view.subviews){label.textColor=[[TBTheme shared] secondaryTextColor];label.shadowColor=[UIColor blackColor];}
+    if([TBTheme shared].isDark)for(UILabel *label in view.subviews){label.textColor=[[TBTheme shared] secondaryTextColor];label.shadowColor=nil;}
     return view;
 }
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return 32; }
@@ -207,6 +237,16 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     }
 }
 
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooterHeight:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooter:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
     switch ((TBSettingsSection)section) {
@@ -216,7 +256,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
         case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
-        case TBSectionContent: return L(@"The language of titles and the region of the explore pages, as YouTube offers them. Static GIFs use less memory; large animations use a still preview.");
+        case TBSectionContent: return L(@"The language applies to Tubie and YouTube titles. The region controls explore pages. Static GIFs use less memory; large animations use a still preview.");
         case TBSectionPrivacy: return L(@"Nothing is sent to Google beyond the requests of a visitor without an account. The history stays on this device. Dislike counts come from returnyoutubedislike.com.");
         case TBSectionAdvanced: return L(@"Turn certificate verification off only if the device clock is wrong or the certificate bundle is outdated.");
         default: return nil;
@@ -326,7 +366,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             } else {
                 cell.textLabel.text = L(@"Caption language");
                 NSString *lang = [TBSettings captionsLanguage];
-                cell.detailTextLabel.text = lang.length ? [TBSettingsViewController nameForCode:lang in:[TBSettingsViewController languages]] : L(@"Device language");
+                cell.detailTextLabel.text = lang.length ? [TBSettingsViewController nameForCode:lang in:[TBSettingsViewController captionLanguages]] : L(@"Device language");
                 [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             }
             break;
@@ -564,7 +604,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     } else if (sec == TBSectionCaptions && row == 1) {
         NSMutableArray *keys = [NSMutableArray arrayWithObject:@""];
         NSMutableArray *titles = [NSMutableArray arrayWithObject:L(@"Device language")];
-        for (NSArray *l in [TBSettingsViewController languages]) { [keys addObject:l[0]]; [titles addObject:l[1]]; }
+        for (NSArray *l in [TBSettingsViewController captionLanguages]) { [keys addObject:l[0]]; [titles addObject:l[1]]; }
         [self pushChoiceWithTitle:L(@"Caption language") keys:keys titles:titles selected:[TBSettings captionsLanguage] completion:^(NSString *key) { [TBSettings setCaptionsLanguage:key]; }];
     } else if (sec == TBSectionContent && row == 2) {
         [self pushChoiceWithTitle:L(@"Comment GIFs") keys:@[@"0", @"1", @"2"] titles:@[L(@"Off"), L(@"Static"), L(@"On")]
@@ -581,7 +621,15 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         NSArray *list = row == 0 ? [TBSettingsViewController languages] : [TBSettingsViewController regions];
         NSMutableArray *keys = [NSMutableArray array], *titles = [NSMutableArray array];
         for (NSArray *l in list) { [keys addObject:l[0]]; [titles addObject:l[1]]; }
-        if (row == 0) [self pushChoiceWithTitle:L(@"Language") keys:keys titles:titles selected:[TBSettings contentLanguage] completion:^(NSString *key) { [TBSettings setContentLanguage:key]; }];
+        if (row == 0) {
+            __weak TBSettingsViewController *weakSelf = self;
+            [self pushChoiceWithTitle:L(@"Language") keys:keys titles:titles selected:[TBSettings contentLanguage] completion:^(NSString *key) {
+                if (![key isEqualToString:[TBSettings contentLanguage]]) {
+                    weakSelf.languageChanged = YES;
+                    [TBSettings setContentLanguage:key];
+                }
+            }];
+        }
         else [self pushChoiceWithTitle:L(@"Region") keys:keys titles:titles selected:[TBSettings contentRegion] completion:^(NSString *key) { [TBSettings setContentRegion:key]; }];
     } else if (sec == TBSectionPrivacy && row == 2) {
         [[TBLibrary shared] clearHistory];

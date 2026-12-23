@@ -1,4 +1,5 @@
 #import "TBCommon.h"
+#import "TBSettings.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +9,23 @@ NSString * const TBErrorDomain                   = @"com.minhtridotnet.tubie";
 NSString * const TBThemeDidChangeNotification     = @"TBThemeDidChangeNotification";
 NSString * const TBSettingsDidChangeNotification  = @"TBSettingsDidChangeNotification";
 NSString * const TBLibraryDidChangeNotification   = @"TBLibraryDidChangeNotification";
+
+NSString *TBLocalizedString(NSString *key)
+{
+    static NSDictionary *bundles;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *available = [NSMutableDictionary dictionary];
+        for (NSString *code in [TBSettings supportedLanguages]) {
+            NSString *path = [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:[code stringByAppendingPathExtension:@"lproj"]];
+            NSBundle *bundle = path ? [NSBundle bundleWithPath:path] : nil;
+            if (bundle) available[code] = bundle;
+        }
+        bundles = [available copy];
+    });
+    NSBundle *bundle = bundles[[TBSettings contentLanguage]];
+    return [bundle localizedStringForKey:key value:key table:nil] ?: key;
+}
 
 NSError *TBMakeError(NSInteger code, NSString *message)
 {

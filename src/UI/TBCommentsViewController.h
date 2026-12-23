@@ -11,6 +11,8 @@
 @property (nonatomic, strong) TBComment *parentComment;
 @property (nonatomic, copy) void (^onCount)(NSString *count);
 @property (nonatomic) BOOL inlinePanel;
+@property (nonatomic, readonly) UIView *inlineNavigationView;
+@property (nonatomic, copy) dispatch_block_t closeInlinePanel;
 - (void)showInlinePanel;
 - (void)hideInlinePanel;
 @end

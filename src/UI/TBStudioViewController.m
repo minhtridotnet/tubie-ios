@@ -98,7 +98,7 @@ static double ChartValue(NSDictionary *row,NSInteger metric){if(metric==1)return
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     UIView *view=RetroSectionHeader([self tableView:tableView titleForHeaderInSection:section],tableView.bounds.size.width);
-    if([TBTheme shared].isDark)for(UILabel *label in view.subviews){label.textColor=[[TBTheme shared] secondaryTextColor];label.shadowColor=[UIColor blackColor];}
+    if([TBTheme shared].isDark)for(UILabel *label in view.subviews){label.textColor=[[TBTheme shared] secondaryTextColor];label.shadowColor=nil;}
     if(section==2){CGRect frame=view.frame;frame.size.height=74;view.frame=frame;UISegmentedControl *choice=[[UISegmentedControl alloc] initWithItems:@[L(@"Views"),L(@"Minutes"),L(@"Subscribers")]];choice.frame=CGRectMake(14,34,tableView.bounds.size.width-28,30);choice.autoresizingMask=UIViewAutoresizingFlexibleWidth;choice.segmentedControlStyle=UISegmentedControlStyleBar;choice.selectedSegmentIndex=self.chartMetric;[choice addTarget:self action:@selector(chartChanged:) forControlEvents:UIControlEventValueChanged];[view addSubview:choice];}
     return view;
 }
@@ -106,6 +106,16 @@ static double ChartValue(NSDictionary *row,NSInteger metric){if(metric==1)return
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return @[self.videoId.length?L(@"Video"):L(@"Your channel"),L(@"Selected period"),L(@"Daily report"),self.videoId.length?L(@"Comparison"):L(@"Top videos"),L(@"More reports"),L(@"Account")][section];
 }
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooterHeight:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooter:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if(section==0)return self.videoId.length?self.videoTitle:(self.dashboard[@"accountError"] ?: (self.dashboard[@"channelError"]?L(@"Channel details are unavailable for this sign-in. Available analytics are shown below."):nil));
     if(section==1)return self.dashboard[@"summaryError"];

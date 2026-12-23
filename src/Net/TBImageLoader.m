@@ -439,6 +439,11 @@ static NSString *TBAvatarURLAtSize(NSString *url, NSInteger size)
     return [self loadImage:url maxPixels:maxPixels stillPreview:NO animatedPreview:NO completion:completion];
 }
 
+- (id)loadArtwork:(NSString *)url maxPixels:(CGFloat)maxPixels completion:(void (^)(UIImage *))completion
+{
+    return [self loadImage:url maxPixels:maxPixels stillPreview:NO animatedPreview:NO completion:completion];
+}
+
 - (id)loadStillPreview:(NSString *)url completion:(void (^)(UIImage *))completion
 {
     return [self loadImage:url maxPixels:192 stillPreview:YES animatedPreview:NO completion:completion];

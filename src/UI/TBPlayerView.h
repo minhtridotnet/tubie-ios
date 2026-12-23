@@ -55,6 +55,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 - (void)setProgress:(double)fraction duration:(NSTimeInterval)duration position:(NSTimeInterval)position;   // videos
 - (void)showControls:(BOOL)show animated:(BOOL)animated;
 - (void)showControlsBriefly;
+- (void)showNotice:(NSString *)text;
 @property (nonatomic, readonly) BOOL controlsVisible;
 @property (nonatomic) BOOL controlsLocked;           // stay visible (while paused, while an error shows)
 @property (nonatomic) CGFloat topInset;              // room for the status bar (the notch on iOS 11+)

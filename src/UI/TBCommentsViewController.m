@@ -26,6 +26,8 @@
 @property (nonatomic) CGPoint savedOffset;
 @property (nonatomic) NSUInteger generation;
 @property (nonatomic) BOOL inlineVisible;
+@property (nonatomic, strong) UIView *inlineNavigationView;
+@property (nonatomic, strong) UILabel *inlineTitle;
 @property (nonatomic, strong) UIButton *backButton;
 @property (nonatomic, strong) UIButton *composeButton;
 @end
@@ -82,20 +84,25 @@
     [self.tableView.tableFooterView addSubview:self.footerSpinner];
     if (self.inlinePanel) {
         UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 40)];
+        self.inlineNavigationView = header;
         self.backButton = [UIButton buttonWithType:UIButtonTypeCustom];
-        self.backButton.frame = CGRectMake(8, 0, 180, 40);
+        self.backButton.frame = CGRectMake(8, 0, 100, 40);
         self.backButton.titleLabel.font = [UIFont boldSystemFontOfSize:13];
         self.backButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        [self.backButton setTitle:L(@"Back to comments") forState:UIControlStateNormal];
         [self.backButton addTarget:self action:@selector(backToComments) forControlEvents:UIControlEventTouchUpInside];
         [header addSubview:self.backButton];
+        self.inlineTitle = [[UILabel alloc] initWithFrame:CGRectMake(108, 0, 104, 40)];
+        self.inlineTitle.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        self.inlineTitle.font = [UIFont boldSystemFontOfSize:14];
+        self.inlineTitle.textAlignment = UITextAlignmentCenter;
+        self.inlineTitle.backgroundColor = [UIColor clearColor];
+        [header addSubview:self.inlineTitle];
         self.composeButton = [UIButton buttonWithType:UIButtonTypeCustom];
         self.composeButton.frame = CGRectMake(224, 0, 88, 40);
         self.composeButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
         self.composeButton.titleLabel.font = [UIFont boldSystemFontOfSize:13];
         [self.composeButton addTarget:self action:@selector(composeTapped) forControlEvents:UIControlEventTouchUpInside];
         [header addSubview:self.composeButton];
-        self.tableView.tableHeaderView = header;
         [self updateInlineHeader];
     }
     [self applyTheme];
@@ -106,7 +113,10 @@
 - (void)updateInlineHeader
 {
     if (!self.inlinePanel) return;
-    self.backButton.hidden = !self.parentComment;
+    self.inlineNavigationView.backgroundColor = [[TBTheme shared] cardColor];
+    self.inlineTitle.textColor = [[TBTheme shared] primaryTextColor];
+    self.inlineTitle.text = self.parentComment ? L(@"Replies") : L(@"Comments");
+    [self.backButton setTitle:L(@"Back") forState:UIControlStateNormal];
     self.composeButton.hidden = ![self canPost];
     [self.backButton setTitleColor:[[TBTheme shared] linkColor] forState:UIControlStateNormal];
     [self.composeButton setTitleColor:[[TBTheme shared] linkColor] forState:UIControlStateNormal];
@@ -130,7 +140,7 @@
 
 - (void)backToComments
 {
-    if (!self.parentComment) return;
+    if (!self.parentComment) { if (self.closeInlinePanel) self.closeInlinePanel(); return; }
     self.generation++;
     [self.task cancel]; self.task = nil;
     [self.postTask cancel]; self.postTask = nil;
@@ -178,6 +188,10 @@
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    if (self.inlinePanel) {
+        if (self.inlineVisible) [self showInlinePanel];
+        return;
+    }
     [[TBTheme shared] applyToNavigationBar:self.navigationController.navigationBar];
     if (!self.loadedOnce && !self.loading) [self load];
     for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:YES];

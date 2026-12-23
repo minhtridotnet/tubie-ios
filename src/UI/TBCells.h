@@ -49,6 +49,7 @@
 + (NSString *)reuseIdentifier;
 + (CGFloat)height;
 - (void)configureWithVideo:(TBVideo *)video;
+- (void)configureWithRelatedVideo:(TBVideo *)video;
 - (void)configureWithPlaylist:(TBPlaylist *)playlist;
 @end
 

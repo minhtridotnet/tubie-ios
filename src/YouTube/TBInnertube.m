@@ -199,14 +199,18 @@ static TBVideo *TBVideoFromLockup(NSDictionary *lockup)
                 v.channelName = text;
                 v.channelId = TBBrowseIdIn(p);
             } else {
-                [texts addObject:text];
+                // Some lockups combine views and age into a single metadata part.
+                for (NSString *part in [text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"·•"]]) {
+                    NSString *value = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (value.length) [texts addObject:value];
+                }
             }
         }
         rowIndex++;
     }
     for (NSString *t in texts) {
-        if ([t rangeOfString:@"watching" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"sleduj" options:NSCaseInsensitiveSearch].location != NSNotFound) { v.viewsText = t; v.isLive = YES; }
-        else if (!v.viewsText.length && ([t rangeOfString:@"view" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"zhlédnut" options:NSCaseInsensitiveSearch].location != NSNotFound)) v.viewsText = t;
+        if ([t rangeOfString:@"watching" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"sleduj" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"đang xem" options:NSCaseInsensitiveSearch].location != NSNotFound) { v.viewsText = t; v.isLive = YES; }
+        else if (!v.viewsText.length && ([t rangeOfString:@"view" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"zhlédnut" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"lượt xem" options:NSCaseInsensitiveSearch].location != NSNotFound)) v.viewsText = t;
         else if (!v.publishedText.length) v.publishedText = t;
     }
     v.viewCount = TBNumberFromText(v.viewsText);
@@ -394,7 +398,8 @@ static TBVideo *TBVideoFromTile(NSDictionary *tile)
             NSString *t = TBText(lineItem[@"text"]);
             if (!t.length) continue;
             if ([t rangeOfString:@"view" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                [t rangeOfString:@"zhlédnutí" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                [t rangeOfString:@"zhlédnutí" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [t rangeOfString:@"lượt xem" options:NSCaseInsensitiveSearch].location != NSNotFound) {
                 v.viewsText = t;
             } else if ([t rangeOfString:@":"].location != NSNotFound && !v.lengthText.length) {
                 v.lengthText = t;

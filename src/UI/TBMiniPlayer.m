@@ -1,5 +1,6 @@
 #import "TBWatchQueue.h"
 #import "TBPlaybackLog.h"
+#import "TBNowPlaying.h"
 #import "TBPlayerView.h"
 #import "TBMiniPlayer.h"
 #import "TBMediaProxy.h"
@@ -67,6 +68,8 @@
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) TBHTTPTask *queuePlaybackTask;
 @property (nonatomic) BOOL queueAdvancing;
+@property (nonatomic, strong) id shortsToken;
+@property (nonatomic) BOOL resumeQueueAfterShorts;
 @property (nonatomic) NSUInteger queueGeneration;
 @property (nonatomic) NSInteger ticks;
 @property (nonatomic) BOOL expanding;
@@ -238,6 +241,7 @@
     [self startTimer];
     [self observe];
     _active = YES;
+    TBUpdateNowPlaying(session.video, self);
     if (session.wantsToPlay && session.player.rate < 0.01) [session play];
     if (session.ended && session.playQueue) {
         dispatch_async(dispatch_get_main_queue(), ^{ if (self.session == session && session.ended) [self advanceMiniQueue]; });
@@ -264,16 +268,68 @@
 
 - (void)resumeSessionIfNeeded:(TBPlaybackSession *)session
 {
-    if (session == self.session && session.wantsToPlay && session.player.rate < 0.01f) [session play];
+    if (!self.shortsToken && session == self.session && session.wantsToPlay && session.player.rate < 0.01f) [session play];
+}
+
+- (void)suspendForShorts:(id)token
+{
+    if (self.shortsToken == token) return;
+    self.shortsToken = token;
+    if (!self.session) return;
+    self.resumeQueueAfterShorts = self.queueAdvancing || (self.session.ended && self.session.playQueue != nil);
+    [self cancelMiniQueueAdvance];
+    [self savePosition];
+    [self.session.player pause];
+    [self stopTimer];
+    self.window.hidden = YES;
+    TBClearNowPlaying(self);
+}
+
+- (void)resumeAfterShorts:(id)token
+{
+    if (self.shortsToken != token) return;
+    self.shortsToken = nil;
+    BOOL advance = self.resumeQueueAfterShorts;
+    self.resumeQueueAfterShorts = NO;
+    if (!self.session || self.closing) return;
+    self.window.hidden = NO;
+    TBModernStatusBarChanged(self.window.rootViewController);
+    [self layoutForOrientation];
+    TBPlaybackSession *session = self.session;
+    if ([self videoLayer].player != session.player) [self videoLayer].player = session.player;
+    if (session.wantsToPlay && !session.ended) {
+        TBMediaProxy *proxy = [TBMediaProxy shared];
+        [proxy ensureRunning];
+        if (session.proxyGeneration != proxy.generation || session.player.currentItem.status == AVPlayerItemStatusFailed) {
+            TBVariant *variant = nil;
+            NSURL *url = [TBPlayback playerURLForSource:session.source quality:session.quality progressive:session.speedMP4 || session.manualMP4 chosen:&variant title:NULL];
+            if (url) {
+                NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+                [nc removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:session.player.currentItem];
+                AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+                [session.player replaceCurrentItemWithPlayerItem:item];
+                [nc addObserver:self selector:@selector(itemEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
+                session.currentVariant = variant;
+                session.proxyGeneration = proxy.generation;
+                if (session.pendingSeek < 0) session.pendingSeek = MAX(0, session.position);
+            }
+        }
+    }
+    [self startTimer];
+    [self updatePlayPauseIcon];
+    TBUpdateNowPlaying(session.video, self);
+    if (session.pendingSeek < 0 && ([UIApplication sharedApplication].applicationState == UIApplicationStateActive || [TBSettings backgroundAudio])) [self resumeSessionIfNeeded:session];
+    if (advance) [self advanceMiniQueue];
 }
 
 - (void)dismiss
 {
+    self.resumeQueueAfterShorts = NO;
     [self cancelMiniQueueAdvance];
     if (self.session) {
         [self savePosition];
         [self.session.player pause];
-        if (NSClassFromString(@"MPNowPlayingInfoCenter")) [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
+        TBClearNowPlaying(self);
     }
     [self stopTimer];
     [self unobserve];
@@ -496,6 +552,7 @@
 
 - (void)tick
 {
+    if (self.shortsToken) return;
     TBPlaybackSession *session = self.session;
     AVPlayer *player = session.player;
     AVPlayerItem *item = player.currentItem;
@@ -546,7 +603,7 @@
 {
     TBPlaybackSession *session = self.session;
     TBWatchQueue *queue = session.playQueue;
-    if (!session.ended || !queue || self.queueAdvancing || self.closing || self.expanding || self.expansionDragging || self.closeDragging) return;
+    if (self.shortsToken || !session.ended || !queue || self.queueAdvancing || self.closing || self.expanding || self.expansionDragging || self.closeDragging) return;
     if (![queue nextVideo] && !queue.continuation.length) return;
     self.queueAdvancing = YES;
     NSUInteger generation = ++self.queueGeneration;
@@ -604,9 +661,7 @@
         [[TBLibrary shared] addToHistory:next];
         [TBSettings setResumePosition:0 forVideo:next.videoId];
         if (source.info) [TBInnertube reportPlayback:source.info];
-        if (NSClassFromString(@"MPNowPlayingInfoCenter")) {
-            [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = @{MPMediaItemPropertyTitle:next.title ?: @"", MPMediaItemPropertyArtist:next.channelName ?: @""};
-        }
+        TBUpdateNowPlaying(next, s);
         [s updatePlayPauseIcon];
         if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive || [TBSettings backgroundAudio]) [session play];
     }];
@@ -654,7 +709,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{ [self itemEnded:note]; });
         return;
     }
-    if (note.object != self.session.player.currentItem || self.session.ended || self.session.loopingSeek) return;
+    if (self.shortsToken || note.object != self.session.player.currentItem || self.session.ended || self.session.loopingSeek) return;
     if (self.session.loopVideo) {
         TBPlaybackSession *session = self.session;
         session.loopingSeek = YES;
@@ -664,7 +719,7 @@
         [session.player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
             TBMain(^{
                 session.loopingSeek = NO;
-                if (self.session == session && session.wantsToPlay) [session play];
+                if (!self.shortsToken && self.session == session && session.wantsToPlay) [session play];
             });
         }];
         return;
@@ -690,13 +745,13 @@
 - (void)didBackground
 {
     AVPlayer *p = self.session.player;
-    if (!p) return;
+    if (!p || self.shortsToken) return;
     if (self.session.wantsToPlay && [TBSettings backgroundAudio]) {
         [self videoLayer].player = nil;   // without a layer iOS lets the sound carry on
         __weak TBMiniPlayer *weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             TBMiniPlayer *s = weakSelf;
-            if (s.session.wantsToPlay && s.session.player.rate < 0.01) [s.session play];
+            if (!s.shortsToken && s.session.wantsToPlay && s.session.player.rate < 0.01) [s.session play];
         });
     } else if (self.session.wantsToPlay) {
         [p pause];
@@ -706,7 +761,7 @@
 
 - (void)willForeground
 {
-    if (!self.session.player) return;
+    if (!self.session.player || self.shortsToken) return;
     [self videoLayer].player = self.session.player;
     [[TBMediaProxy shared] ensureRunning];
     if (self.session.wantsToPlay && self.session.player.rate < 0.01) [self.session play];

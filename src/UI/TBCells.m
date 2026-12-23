@@ -525,6 +525,19 @@ static const CGFloat kRowThumbWidth = 136;
     [self setNeedsLayout];
 }
 
+- (void)configureWithRelatedVideo:(TBVideo *)video
+{
+    [self configureWithVideo:video];
+    NSString *date = video.publishedText;
+    if (!date.length && video.publishedAt) date = [TBUtils formatRelativeDate:video.publishedAt];
+    if (!date.length || video.isLive) return;
+    NSString *views = video.viewsText;
+    if (!views.length && video.viewCount > 0)
+        views = [NSString stringWithFormat:L(@"%@ views"), [TBUtils formatCount:(NSInteger)MIN(video.viewCount, (long long)NSIntegerMax)]];
+    NSString *details = views.length ? [NSString stringWithFormat:@"%@ · %@", date, views] : date;
+    self.metaLabel.text = video.channelName.length ? [NSString stringWithFormat:@"%@\n%@", video.channelName, details] : details;
+}
+
 - (void)configureWithPlaylist:(TBPlaylist *)playlist
 {
     [self applyTheme];

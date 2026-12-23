@@ -21,6 +21,7 @@
 #import "TBStudio.h"
 #import "TBStudioReports.h"
 #import "TBStudioViewController.h"
+#import "TBSettingsViewController.h"
 #import "TBFrameProbe.h"
 #import <AVFoundation/AVFoundation.h>
 #include <dlfcn.h>
@@ -103,6 +104,30 @@ static BOOL TBPressView(UIView *v, NSString *text)
 }
 
 @implementation TBAppDelegate
+
+- (void)reloadInterfaceLanguageFromSettings:(TBSettingsViewController *)settings
+{
+    // Recreate controllers whose labels and YouTube feeds were built in the old language.
+    BOOL fromStudio = NO;
+    for (UIViewController *controller in settings.navigationController.viewControllers)
+        if ([controller isKindOfClass:[TBStudioViewController class]]) fromStudio = YES;
+    TBRootViewController *root = [[TBRootViewController alloc] init];
+    [root selectTab:4];
+    UINavigationController *nav = (UINavigationController *)root.selectedViewController;
+    if (fromStudio) [nav pushViewController:[[TBStudioViewController alloc] init] animated:NO];
+    [nav pushViewController:[[TBSettingsViewController alloc] init] animated:NO];
+    self.rootViewController = root;
+    self.window.rootViewController = root;
+}
+
+- (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window
+{
+    if (TBIsPad()) return UIInterfaceOrientationMaskAll;
+    UIViewController *top = [TBNavigator presenterFrom:self.rootViewController];
+    if ([top isKindOfClass:[TBWatchViewController class]]) return UIInterfaceOrientationMaskAllButUpsideDown;
+    return UIInterfaceOrientationMaskPortrait;
+}
+
 
 static NSUInteger TBHandoffGeneration;
 

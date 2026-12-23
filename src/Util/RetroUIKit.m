@@ -103,9 +103,51 @@ static UILabel *RetroTitle(NSString *text, CGFloat width, CGFloat height) {
     UILabel *label=[[UILabel alloc] initWithFrame:CGRectMake(12,10,width-24,height)];label.text=text;label.font=[UIFont boldSystemFontOfSize:18];
     label.textAlignment=UITextAlignmentCenter;label.numberOfLines=2;label.textColor=[UIColor whiteColor];label.backgroundColor=[UIColor clearColor];label.shadowColor=[UIColor blackColor];label.shadowOffset=CGSizeMake(0,-1);return label;
 }
+@interface RetroPopupController : UIViewController
+@property (nonatomic) UIStatusBarStyle popupStatusStyle;
+@property (nonatomic) BOOL popupStatusHidden;
+@end
+@implementation RetroPopupController
+- (UIStatusBarStyle)preferredStatusBarStyle { return self.popupStatusStyle; }
+- (BOOL)prefersStatusBarHidden { return self.popupStatusHidden; }
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation { return YES; }
+- (BOOL)shouldAutorotate { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+@end
+
+static NSMutableArray *RetroPopupWindows;
 static UIView *RetroOverlay(void) {
-    UIWindow *window=[UIApplication sharedApplication].keyWindow;
-    UIView *overlay=[[UIView alloc] initWithFrame:window.bounds];overlay.accessibilityIdentifier=@"TubieClassicPopup";overlay.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;overlay.backgroundColor=[UIColor colorWithWhite:0 alpha:.45];[window addSubview:overlay];return overlay;
+    UIWindow *window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    window.windowLevel = UIWindowLevelAlert;
+    window.backgroundColor = [UIColor clearColor];
+    UIView *overlay = [[UIView alloc] initWithFrame:window.bounds];
+    overlay.accessibilityIdentifier = @"TubieClassicPopup";
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    overlay.backgroundColor = [UIColor colorWithWhite:0 alpha:.45];
+    RetroPopupController *controller = [[RetroPopupController alloc] init];
+    controller.popupStatusStyle = [UIApplication sharedApplication].statusBarStyle;
+    controller.popupStatusHidden = [UIApplication sharedApplication].statusBarHidden;
+    controller.view = overlay;
+    window.rootViewController = controller;
+    if (!RetroPopupWindows) RetroPopupWindows = [NSMutableArray array];
+    [RetroPopupWindows addObject:window];
+    window.hidden = NO;
+    return overlay;
+}
+
+static void RetroRemoveOverlay(UIView *overlay) {
+    UIWindow *window = overlay.window;
+    if (!window) {
+        for (UIWindow *candidate in RetroPopupWindows) {
+            if (candidate.rootViewController.view == overlay) { window = candidate; break; }
+        }
+    }
+    if (!window) return;
+    window.hidden = YES;
+    window.rootViewController = nil;
+    [RetroPopupWindows removeObject:window];
 }
 @interface RetroAlertView () { UIView *_retroOverlay; }
 @end
@@ -136,7 +178,7 @@ static UIView *RetroOverlay(void) {
     if (!RetroModern()) { [super dismissWithClickedButtonIndex:index animated:animated];return; }
     if (!_retroOverlay)return;
     if ([self.delegate respondsToSelector:@selector(alertView:willDismissWithButtonIndex:)]) [self.delegate alertView:self willDismissWithButtonIndex:index];
-    [_retroOverlay removeFromSuperview];_retroOverlay=nil;
+    RetroRemoveOverlay(_retroOverlay);_retroOverlay=nil;
     if ([self.delegate respondsToSelector:@selector(alertView:didDismissWithButtonIndex:)]) [self.delegate alertView:self didDismissWithButtonIndex:index];
     RetroRelease(self);
 }
@@ -169,7 +211,7 @@ static UIView *RetroOverlay(void) {
     if (!RetroModern()) { [super dismissWithClickedButtonIndex:index animated:animated];return; }
     if (!_retroOverlay)return;
     if ([self.delegate respondsToSelector:@selector(actionSheet:willDismissWithButtonIndex:)]) [self.delegate actionSheet:self willDismissWithButtonIndex:index];
-    [_retroOverlay removeFromSuperview];_retroOverlay=nil;
+    RetroRemoveOverlay(_retroOverlay);_retroOverlay=nil;
     if ([self.delegate respondsToSelector:@selector(actionSheet:didDismissWithButtonIndex:)]) [self.delegate actionSheet:self didDismissWithButtonIndex:index];
     RetroRelease(self);
 }

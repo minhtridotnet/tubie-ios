@@ -62,6 +62,7 @@ typedef NS_ENUM(NSInteger, TBCommentGIFMode) { TBCommentGIFOff, TBCommentGIFStat
 + (void)setCaptionsLanguage:(NSString *)value;
 
 // Content
++ (NSArray *)supportedLanguages;
 + (NSString *)contentLanguage;      // "hl": "cs", "en"...
 + (void)setContentLanguage:(NSString *)value;
 + (NSString *)contentRegion;        // "gl": "CZ", "US"...

@@ -1,5 +1,11 @@
 #import "TBPlayback.h"
 #import <math.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import "TBCommon.h"
+#else
+#define L(key) NSLocalizedString((key), nil)
+#endif
 
 static BOOL TBPlaybackFlag(id value)
 {
@@ -127,7 +133,7 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant)
 - (NSString *)title
 {
     NSInteger lines = [self qualityLines];
-    if (lines <= 0) return NSLocalizedString(@"Video", nil);
+    if (lines <= 0) return L(@"Video");
     if (self.frameRate > 30.5) return [NSString stringWithFormat:@"%ldp%.0f", (long)lines, self.frameRate];
     return [NSString stringWithFormat:@"%ldp", (long)lines];
 }

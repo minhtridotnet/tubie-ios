@@ -823,6 +823,34 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
     TBModernSetTableViewDark(tableView, [self isDark]);
 }
 
+- (CGFloat)sectionFooterHeight:(NSString *)text width:(CGFloat)width
+{
+    if (!text.length) return 0;
+    CGFloat inset = TBIsPad() ? 32 : 20;
+    CGSize size = [text sizeWithFont:[UIFont systemFontOfSize:13] constrainedToSize:CGSizeMake(MAX(1, width - 2 * inset), CGFLOAT_MAX) lineBreakMode:UILineBreakModeWordWrap];
+    return ceil(size.height) + 16;
+}
+
+- (UIView *)sectionFooter:(NSString *)text width:(CGFloat)width
+{
+    if (!text.length) return nil;
+    CGFloat inset = TBIsPad() ? 32 : 20;
+    CGFloat height = [self sectionFooterHeight:text width:width];
+    UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, height)];
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(inset, 5, MAX(1, width - 2 * inset), height - 10)];
+    label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    label.font = [UIFont systemFontOfSize:13];
+    label.textAlignment = UITextAlignmentCenter;
+    label.numberOfLines = 0;
+    label.backgroundColor = [UIColor clearColor];
+    label.textColor = self.dark ? [self secondaryTextColor] : RGB(76, 87, 107);
+    label.shadowColor = self.dark ? nil : [UIColor whiteColor];
+    label.shadowOffset = CGSizeMake(0, 1);
+    label.text = text;
+    [view addSubview:label];
+    return view;
+}
+
 - (void)styleCell:(UITableViewCell *)cell
 {
     cell.backgroundColor = [self cardColor];

@@ -89,6 +89,8 @@
 - (void)applyToToolbar:(UIToolbar *)bar;
 - (void)applyToTabBar:(UITabBar *)bar;
 - (void)applyToTableView:(UITableView *)tableView;
+- (CGFloat)sectionFooterHeight:(NSString *)text width:(CGFloat)width;
+- (UIView *)sectionFooter:(NSString *)text width:(CGFloat)width;
 - (void)styleCell:(UITableViewCell *)cell;
 - (void)setDisclosureIndicatorForCell:(UITableViewCell *)cell enabled:(BOOL)enabled;
 - (void)applyToSearchBar:(UISearchBar *)bar;
