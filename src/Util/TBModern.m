@@ -816,3 +816,22 @@ void TBModernRequestNotificationPermission(void)
     }
 #endif
 }
+
+void TBModernRotateToOrientation(UIViewController *vc, UIInterfaceOrientation orientation)
+{
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 160000
+    if (TBMajorVersion() >= 16) {
+        UIWindowScene *scene = vc.view.window.windowScene;
+        if (scene) {
+            [vc setNeedsUpdateOfSupportedInterfaceOrientations];
+            UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:(1 << orientation)];
+            [scene requestGeometryUpdateWithPreferences:preferences errorHandler:nil];
+        }
+        return;
+    }
+#endif
+    @try {
+        [[UIDevice currentDevice] setValue:@(orientation) forKey:@"orientation"];
+        [UIViewController attemptRotationToDeviceOrientation];
+    } @catch (NSException *exception) {}
+}

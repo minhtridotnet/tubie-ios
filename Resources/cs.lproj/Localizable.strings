@@ -383,3 +383,31 @@
 "%+.1f pp" = "%+.1f p. b.";
 
 "The server closed the connection before the response was complete." = "Server ukončil spojení před přijetím celé odpovědi.";
+
+"Playback settings" = "Nastavení přehrávání";
+"Cinema mode" = "Režim kina";
+"Thumbnail quality" = "Kvalita náhledů";
+"Low" = "Nízká";
+"Medium" = "Střední";
+"High" = "Vysoká";
+"Diagnostics" = "Diagnostika";
+"Search playback logs" = "Hledat v záznamech přehrávání";
+"Playback logs" = "Záznamy přehrávání";
+"No matching logs." = "Žádné odpovídající záznamy.";
+"No playback logs yet." = "Zatím žádné záznamy.";
+"Clear logs" = "Vymazat záznamy";
+"Refresh" = "Obnovit";
+"Copy logs" = "Kopírovat záznamy";
+"Export logs" = "Exportovat záznamy";
+"Logs copied to the clipboard." = "Záznamy byly zkopírovány do schránky.";
+"Could not export logs." = "Záznamy se nepodařilo exportovat.";
+"Open Source Licenses" = "Licence otevřeného softwaru";
+"Audio track" = "Zvuková stopa";
+"Audio track unavailable." = "Zvuková stopa není dostupná.";
+"Audio track unavailable. Restoring the previous track." = "Zvuková stopa není dostupná. Obnovuji předchozí stopu.";
+"Loop" = "Opakovat";
+"Zoom" = "Přiblížení";
+"Fit (1x)" = "Přizpůsobit (1x)";
+"Fill" = "Vyplnit";
+"Unavailable" = "Nedostupné";
+"Comments are unavailable." = "Komentáře nejsou dostupné.";

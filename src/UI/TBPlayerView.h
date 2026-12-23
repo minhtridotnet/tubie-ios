@@ -6,7 +6,7 @@
 @protocol TBPlayerViewDelegate <NSObject>
 - (void)playerViewDidTapPlayPause:(TBPlayerView *)view;
 - (void)playerViewDidTapClose:(TBPlayerView *)view;
-- (void)playerViewDidTapQuality:(TBPlayerView *)view fromView:(UIView *)anchor;
+- (void)playerViewDidTapSettings:(TBPlayerView *)view fromView:(UIView *)anchor;
 - (void)playerViewDidTapChat:(TBPlayerView *)view;
 - (void)playerViewDidTapFullscreen:(TBPlayerView *)view;
 - (void)playerViewDidTapChannel:(TBPlayerView *)view;
@@ -15,7 +15,6 @@
 - (void)playerViewDidTapGoLive:(TBPlayerView *)view;                            // live: back to the live edge
 @optional
 - (void)playerViewDidTapMinimize:(TBPlayerView *)view;                          // shrink to the floating mini player
-- (void)playerViewDidTapSpeed:(TBPlayerView *)view fromView:(UIView *)anchor;   // the speed pill in the top bar
 // A finger held on the picture plays at 2x until it lets go (YES), then the chosen speed again (NO). Returns whether
 // the hold took effect (a paused or still loading video ignores it), so the "2x" note shows only when it did.
 - (BOOL)playerView:(TBPlayerView *)view holdsFastForward:(BOOL)holding;
@@ -37,6 +36,7 @@
 @property (nonatomic) BOOL isLive;                   // LIVE badge instead of the slider
 @property (nonatomic) BOOL playing;                  // the play/pause button's state
 @property (nonatomic) BOOL replay;
+@property (nonatomic) NSInteger zoomMode; // Fit, Fill, 1.5x, 2x
 @property (nonatomic) BOOL fullscreen;               // the button's state
 @property (nonatomic) BOOL chatVisible;
 @property (nonatomic) BOOL chatButtonHidden;         // (no chat for clips)
@@ -44,7 +44,7 @@
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *subtitle;      // channel · game
 @property (nonatomic, copy) NSString *qualityTitle;
-@property (nonatomic, copy) NSString *speedTitle;    // "1.5×" in a pill beside the quality; nil or "" hides it
+@property (nonatomic, copy) NSString *speedTitle;    // "1.5×" effective playback speed shown in settings
 @property (nonatomic, copy) NSString *statusText;    // viewers · uptime, or the position in a video
 @property (nonatomic) BOOL adBreak;                  // shows a small "Ad" note
 

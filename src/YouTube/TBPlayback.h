@@ -8,6 +8,9 @@
 @interface TBPlaybackSource : NSObject
 @property (nonatomic, strong) TBPlayerInfo *info;
 @property (nonatomic, strong) NSArray *variants;            // TBVariant, H.264 only, the device's limits applied, highest first
+@property (nonatomic, strong) id audioChoice; // explicit TBAudioRendition or TBProgressiveFormat, nil = automatic
+- (NSArray *)availableVariants;
+- (NSArray *)availableAudioChoices;
 @property (nonatomic, strong) NSArray *audioRenditions;     // TBAudioRendition (empty when the sound is inside the pictures)
 @property (nonatomic, copy) NSString *progressiveURL;       // fallback / shorts
 @property (nonatomic) NSInteger progressiveHeight;

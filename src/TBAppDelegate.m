@@ -1,3 +1,4 @@
+#import "TBPlaybackLog.h"
 #import <objc/runtime.h>
 #import "PSTCollectionView.h"
 #import "TBAppDelegate.h"
@@ -110,7 +111,7 @@ static NSUInteger TBHandoffGeneration;
     // (a peer that went away must not kill the process while a socket is written to)
     signal(SIGPIPE, SIG_IGN);
     [TBSettings registerDefaults];
-    TBLog(@"Tubie %@ starting on %@ (iOS %@)", [TBUtils appVersion], [TBUtils deviceModel], [UIDevice currentDevice].systemVersion);
+    TBPlaybackLog(@"Tubie %@ starting on %@ (iOS %@)", [TBUtils appVersion], [TBUtils deviceModel], [UIDevice currentDevice].systemVersion);
     // iOS 7 and newer (the arm64 build): the iOS 6 look of the bars, full-screen modals; nothing on iOS 6
     TBModernSetUp([[TBTheme shared] barStyle]);
     [TBTLSSocket warmUp];

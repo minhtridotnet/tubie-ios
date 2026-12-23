@@ -148,6 +148,8 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 
 // An alternate audio rendition (#EXT-X-MEDIA:TYPE=AUDIO)
 @interface TBAudioRendition : NSObject
+@property (nonatomic, strong) NSArray *alternates; // additional tracks in the same HLS group
+@property (nonatomic, strong) NSArray *compatibleVariants; // device-compatible video variants in this group
 @property (nonatomic, copy) NSString *groupId;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *url;
@@ -158,6 +160,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @end
 
 @interface TBProgressiveFormat : NSObject
+@property (nonatomic, copy) NSString *audioTrackName;
 @property (nonatomic, copy) NSString *url;
 @property (nonatomic) NSInteger itag;
 @property (nonatomic) NSInteger height;
@@ -190,6 +193,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, strong) NSArray *progressiveCandidates; // TBProgressiveFormat, preferred first
 @property (nonatomic, copy) NSString *sourceIdentifier;
 @property (nonatomic, strong) NSArray *dashVideo;           // TBDashFormat, H.264 only, highest first
+@property (nonatomic, strong) NSArray *dashAudioCandidates; // compatible audio tracks
 @property (nonatomic, strong) TBDashFormat *dashAudio;      // the AAC-LC sound track to go with them
 @property (nonatomic, strong) NSArray *captionTracks;       // TBCaptionTrack
 @property (nonatomic, copy) NSString *shortDescription;
@@ -223,6 +227,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, strong) NSArray *descriptionLinks;    // TBTextLink: the links YouTube marked in the description
 @property (nonatomic, strong) NSArray *related;             // TBVideo / TBPlaylist
 @property (nonatomic, copy) NSString *relatedContinuation;
+@property (nonatomic) BOOL commentsDisabled;
 @property (nonatomic, copy) NSString *commentsToken;
 @property (nonatomic, copy) NSString *commentCountText;     // "1.2K"
 @end

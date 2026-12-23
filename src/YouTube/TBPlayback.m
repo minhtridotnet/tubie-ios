@@ -1,3 +1,4 @@
+#import "TBPlaybackLog.h"
 #import "TBPlayback.h"
 #import "TBPlaybackRequest.h"
 #import "TBMediaSelection.h"
@@ -100,7 +101,10 @@
             v.mediaUserAgent = self.userAgent;
             [playable addObject:v];
         }
-        for (TBAudioRendition *r in audio) r.mediaUserAgent = self.userAgent;
+        for (TBAudioRendition *r in audio) {
+            r.mediaUserAgent = self.userAgent;
+            for (TBAudioRendition *alternate in r.alternates) alternate.mediaUserAgent = self.userAgent;
+        }
         self.audio = audio;
         // Within the best audio rank try the preferred resolution first, then lower or higher alternatives.
         NSInteger preferred = [[TBSettings preferredQuality] integerValue];
@@ -140,7 +144,7 @@
         self.inner = nil;
         if (error) {
             if (self.recording) {
-                TBLog(@"Recording HLS video %@ request failed: %@ %ld", variant.title, error.domain, (long)error.code);
+                TBPlaybackLog(@"Recording HLS video %@ request failed: %@ %ld", variant.title, error.domain, (long)error.code);
                 [self.badURLs addObject:variant.url]; [self checkNext];
             }
             else [self finish:nil audio:nil error:error];
@@ -153,7 +157,7 @@
         BOOL compatible = !legacy || (self.recording ? [TBMediaSelection legacyRecordingPlaylist:text baseURL:base] != nil : [TBMediaSelection legacyPlaylistIsCompatible:text baseURL:base]);
         if (status != 200 || !compatible ||
             (self.recording && ![TBMediaSelection duration:duration coversRecording:self.expectedDuration])) {
-            if (self.recording) TBLog(@"Recording HLS video %@: HTTP %ld, compatible %d, duration %.0f/%.0f", variant.title, (long)status, compatible, duration, self.expectedDuration);
+            if (self.recording) TBPlaybackLog(@"Recording HLS video %@: HTTP %ld, compatible %d, duration %.0f/%.0f", variant.title, (long)status, compatible, duration, self.expectedDuration);
             [self.badURLs addObject:variant.url];
             [self checkNext];
             return;
@@ -176,7 +180,7 @@
         self.inner = nil;
         if (error) {
             if (self.recording) {
-                TBLog(@"Recording HLS audio request failed: %@ %ld", error.domain, (long)error.code);
+                TBPlaybackLog(@"Recording HLS audio request failed: %@ %ld", error.domain, (long)error.code);
                 [self.badGroups addObject:audio.groupId]; [self checkNext];
             }
             else [self finish:nil audio:nil error:error];
@@ -189,7 +193,7 @@
         BOOL compatible = !legacy || (self.recording ? [TBMediaSelection legacyRecordingPlaylist:text baseURL:base] != nil : [TBMediaSelection legacyPlaylistIsCompatible:text baseURL:base]);
         if (status != 200 || !compatible ||
             (self.recording && ![TBMediaSelection duration:[TBMediaSelection completedPlaylistDuration:text] coversRecording:expected])) {
-            if (self.recording) TBLog(@"Recording HLS audio: HTTP %ld, compatible %d, duration %.0f/%.0f", (long)status, compatible, [TBMediaSelection completedPlaylistDuration:text], expected);
+            if (self.recording) TBPlaybackLog(@"Recording HLS audio: HTTP %ld, compatible %d, duration %.0f/%.0f", (long)status, compatible, [TBMediaSelection completedPlaylistDuration:text], expected);
             [self.badGroups addObject:audio.groupId];
             [self checkNext];
             return;
@@ -227,6 +231,26 @@
         TBVariant *last = unique.lastObject;
         if (last && [last qualityLines] == [v qualityLines] && fabs(last.frameRate - v.frameRate) < 1) continue;
         [unique addObject:v];
+    }
+    if (!self.recording) {
+        for (TBAudioRendition *audio in self.audio) {
+            if ([self.badGroups containsObject:audio.groupId]) continue;
+            NSMutableArray *groupVariants = [NSMutableArray array];
+            for (TBVariant *variant in self.variants) {
+                if ([variant.audioGroup isEqualToString:audio.groupId] && ![self.badURLs containsObject:variant.url]) [groupVariants addObject:variant];
+            }
+            [groupVariants sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
+                if ([a qualityLines] != [b qualityLines]) return [a qualityLines] > [b qualityLines] ? NSOrderedAscending : NSOrderedDescending;
+                if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
+                return NSOrderedSame;
+            }];
+            NSMutableArray *groupUnique = [NSMutableArray array];
+            for (TBVariant *variant in groupVariants) {
+                TBVariant *last = groupUnique.lastObject;
+                if (!last || [last qualityLines] != [variant qualityLines] || fabs(last.frameRate - variant.frameRate) >= 1) [groupUnique addObject:variant];
+            }
+            audio.compatibleVariants = groupUnique;
+        }
     }
     [self finish:unique audio:self.audio error:nil];
 }
@@ -403,10 +427,10 @@
                     if (task.isCancelled) return;
                     if (attempts++ >= 3) break;
                     if ([proxy prepareRecordingDashFormat:variant.dash error:&problem]) { selected = variant; break; }
-                    TBLog(@"Recording validation: video itag %ld failed (%@)", (long)variant.dash.itag, problem ?: @"unreadable fragment");
+                    TBPlaybackLog(@"Recording validation: video itag %ld failed (%@)", (long)variant.dash.itag, problem ?: @"unreadable fragment");
                     [usable removeObjectIdenticalTo:variant];
                 }
-            } else TBLog(@"Recording validation: audio itag %ld failed (%@)", (long)audio.itag, problem ?: @"proxy unavailable");
+            } else TBPlaybackLog(@"Recording validation: audio itag %ld failed (%@)", (long)audio.itag, problem ?: @"proxy unavailable");
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (task.isCancelled) return;
                 if (selected) {
@@ -489,29 +513,35 @@
     [proxy resetPlaybackState];
     if (chosen) *chosen = nil;
     source.selectedVariant = nil;
-    if (source.variants.count && !(progressive && source.progressiveURL.length)) {
+    NSArray *variants = [source availableVariants];
+    if (variants.count && !(progressive && source.progressiveURL.length && !source.audioChoice)) {
         // One rendition per master, chosen here - a multi-rendition ladder does not work: iOS 6's player picks the
         // initial variant by a low bandwidth guess and never climbs, so every video sat at 480p. "Auto" means the
         // highest the device plays comfortably (720p; 1080p30 is heavy on the iPad 2 but stays in the quality menu).
-        TBVariant *v = [self variantFrom:source.variants forQuality:quality];
+        TBVariant *v = [self variantFrom:variants forQuality:quality];
         BOOL isAuto = (v == nil);
         if (isAuto) {
-            for (TBVariant *candidate in source.variants) if (candidate.legacyValidated) { v = candidate; break; }
-            if (!v) v = [self variantFrom:source.variants forQuality:@"720"] ?: source.variants.firstObject;
+            for (TBVariant *candidate in variants) if (candidate.legacyValidated) { v = candidate; break; }
+            if (!v) v = [self variantFrom:variants forQuality:@"720"] ?: variants.firstObject;
         }
-        NSString *master = [self masterPlaylistForVariants:@[ v ] audio:source.audioRenditions startingWith:v];
+        NSArray *audio = source.audioRenditions;
+        if ([source.audioChoice isKindOfClass:[TBAudioRendition class]]) audio = @[source.audioChoice];
+        NSString *master = [self masterPlaylistForVariants:@[ v ] audio:audio startingWith:v];
         source.selectedVariant = v;
         if (chosen) *chosen = isAuto ? nil : v;   // (nil keeps the quality menu on "Auto")
         if (title) *title = isAuto ? L(@"Auto") : [v title];
         NSRange itag = [v.url rangeOfString:@"/itag/"];
         NSString *itagStr = itag.location != NSNotFound ? [v.url substringWithRange:NSMakeRange(itag.location + 6, MIN((NSUInteger)4, v.url.length - itag.location - 6))] : @"?";
-        TBLog(@"Playback: single rendition %@ %ldx%ld itag %@%@", [v title], (long)v.width, (long)v.height, itagStr, v.dash ? @" (dash)" : @" (hls)");
+        TBPlaybackLog(@"Playback: single rendition %@ %ldx%ld itag %@%@", [v title], (long)v.width, (long)v.height, itagStr, v.dash ? @" (dash)" : @" (hls)");
         NSString *url = [proxy proxyURLForPlaylistText:master];
         return url ? [NSURL URLWithString:url] : nil;
     }
-    if (source.progressiveURL.length) {
-        if (title) *title = source.progressiveHeight > 0 ? [NSString stringWithFormat:@"%ldp", (long)source.progressiveHeight] : L(@"Video");
-        NSString *url = [proxy proxyURLForMP4URL:[NSURL URLWithString:source.progressiveURL] userAgent:source.progressiveUserAgent];
+    TBProgressiveFormat *choice = [source.audioChoice isKindOfClass:[TBProgressiveFormat class]] ? source.audioChoice : nil;
+    NSString *progressiveURL = choice ? choice.url : source.progressiveURL;
+    NSInteger height = choice ? choice.height : source.progressiveHeight;
+    if (progressiveURL.length && ![source.audioChoice isKindOfClass:[TBAudioRendition class]]) {
+        if (title) *title = height > 0 ? [NSString stringWithFormat:@"%ldp", (long)height] : L(@"Video");
+        NSString *url = [proxy proxyURLForMP4URL:[NSURL URLWithString:progressiveURL] userAgent:source.progressiveUserAgent];
         return url ? [NSURL URLWithString:url] : nil;
     }
     return nil;

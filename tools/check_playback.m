@@ -2,6 +2,7 @@
 #import "TBResolver.h"
 #import "TBPlayerClient.h"
 #import "TBMediaSelection.h"
+#import "TBPlayback.h"
 #import "TBRemux.h"
 #import <math.h>
 #import <float.h>
@@ -54,6 +55,26 @@ int main(void) { @autoreleasepool {
     NSArray *variants = [TBMediaSelection variantsFromMaster:master baseURL:base audioRenditions:&renditions];
     TBAudioRendition *track = renditions.firstObject;
     NSCAssert(variants.count == 1 && renditions.count == 1 && track.audioRank == TBAudioOriginal && [track.url hasSuffix:@"/orig.m3u8"], @"One original HLS audio rendition per group; no VP9");
+    TBAudioRendition *dubbed = track.alternates.firstObject;
+    NSCAssert(track.alternates.count == 1 && [dubbed.url hasSuffix:@"/dub.m3u8"], @"Keep the manual alternate without changing the original default");
+    TBPlaybackSource *audioSource = [[TBPlaybackSource alloc] init];
+    audioSource.variants = variants;
+    audioSource.audioRenditions = renditions;
+    audioSource.selectedVariant = variants.firstObject;
+    NSCAssert([audioSource availableAudioChoices].firstObject == dubbed, @"Expose the compatible alternate");
+    audioSource.audioChoice = dubbed;
+    NSCAssert([audioSource availableVariants].firstObject == variants.firstObject, @"A manual track stays with its compatible video group");
+    TBAudioRendition *separate = [[TBAudioRendition alloc] init];
+    separate.groupId = @"other"; separate.name = @"French";
+    TBVariant *separateVariant = [[TBVariant alloc] init];
+    separateVariant.audioGroup = separate.groupId;
+    separate.compatibleVariants = @[separateVariant];
+    audioSource.audioRenditions = @[track, separate];
+    NSCAssert([[audioSource availableAudioChoices] containsObject:separate], @"A separate compatible audio group is selectable");
+    audioSource.audioChoice = separate;
+    NSCAssert([audioSource availableVariants].firstObject == separateVariant, @"Switching group also switches to its associated video");
+    audioSource.audioChoice = nil;
+    NSCAssert([audioSource availableVariants].firstObject == variants.firstObject, @"Automatic restores the original video group");
     NSCAssert([TBMediaSelection legacyPlaylistIsCompatible:@"#EXTM3U\n#EXTINF:6,\nsegment.ts\n" baseURL:base], @"Legacy MPEG-TS must remain available");
     NSCAssert(![TBMediaSelection legacyPlaylistIsCompatible:@"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\nsegment.m4s\n" baseURL:base], @"Reject fragmented HLS on legacy players");
     NSString *closed = @"#EXTM3U\n#EXTINF:6,\n1.ts\n#EXTINF:4.5,\n2.ts\n#EXT-X-ENDLIST\n";

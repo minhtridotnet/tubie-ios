@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.10
+
+- Landscape iPad watch layout with optional cinema mode.
+- Consolidated playback menu, video actions, loop and fullscreen zoom.
+- Audio-language selection for compatible tracks in the current playback source.
+- Comment counts and parent comments in reply threads.
+- Aspect-aware Shorts viewport and animated vertical paging.
+- Configurable thumbnail quality, playback diagnostics and offline license notices.
+
 ## 0.5.9
 
 - Preflight completed livestream recordings, retry individual failed renditions, and normalize compatible legacy HLS recording playlists.

@@ -49,6 +49,57 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant)
 
 @implementation TBPlaybackSource
 
+- (NSArray *)availableVariants
+{
+    if (![self.audioChoice isKindOfClass:[TBAudioRendition class]]) return self.variants;
+    TBAudioRendition *choice = self.audioChoice;
+    for (TBAudioRendition *audio in self.audioRenditions) {
+        if ([audio.groupId isEqualToString:choice.groupId] && audio.compatibleVariants.count) return audio.compatibleVariants;
+    }
+    NSMutableArray *compatible = [NSMutableArray array];
+    for (TBVariant *variant in self.variants) {
+        if ([variant.audioGroup isEqualToString:choice.groupId]) [compatible addObject:variant];
+    }
+    return compatible;
+}
+
+- (NSArray *)availableAudioChoices
+{
+    if (self.isLive || self.info.liveBroadcastEnded) return @[];
+    if (self.variants.count) {
+        NSString *automaticGroup = [(TBVariant *)self.variants.firstObject audioGroup];
+        NSMutableArray *choices = [NSMutableArray array];
+        NSMutableSet *names = [NSMutableSet set];
+        for (TBAudioRendition *primary in self.audioRenditions) {
+            if (!primary.compatibleVariants.count && ![primary.groupId isEqualToString:automaticGroup]) continue;
+            if ([primary.groupId isEqualToString:automaticGroup] && primary.name.length) [names addObject:primary.name];
+        }
+        for (TBAudioRendition *primary in self.audioRenditions) {
+            if (!primary.compatibleVariants.count && ![primary.groupId isEqualToString:automaticGroup]) continue;
+            NSMutableArray *tracks = [NSMutableArray arrayWithArray:primary.alternates ?: @[]];
+            if (![primary.groupId isEqualToString:automaticGroup]) [tracks insertObject:primary atIndex:0];
+            for (TBAudioRendition *track in tracks) {
+                if (!track.name.length || [names containsObject:track.name]) continue;
+                [names addObject:track.name];
+                [choices addObject:track];
+            }
+        }
+        return choices;
+    }
+    // Each language appears only once, in the best compatible progressive format.
+    NSMutableArray *choices = [NSMutableArray array];
+    NSMutableSet *known = [NSMutableSet set];
+    for (TBProgressiveFormat *candidate in self.info.progressiveCandidates) {
+        if ([candidate.url isEqualToString:self.progressiveURL] && candidate.audioTrackId.length) [known addObject:candidate.audioTrackId];
+    }
+    for (TBProgressiveFormat *candidate in self.info.progressiveCandidates) {
+        if (!candidate.audioTrackId.length || !candidate.url.length || [known containsObject:candidate.audioTrackId]) continue;
+        [known addObject:candidate.audioTrackId];
+        [choices addObject:candidate];
+    }
+    return choices;
+}
+
 - (BOOL)hasHLS
 {
     return self.variants.count > 0;

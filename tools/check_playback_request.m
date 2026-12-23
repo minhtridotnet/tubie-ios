@@ -1,3 +1,4 @@
+#import "TBPlaybackLog.h"
 #import <Foundation/Foundation.h>
 #import "TBPlaybackRequest.h"
 #import "TBInnertube.h"
@@ -386,6 +387,13 @@ int main(void)
         }];
         while (pending.count) Deliver();
         NSCAssert(completions == 1 && !outer.cancelBlock, @"Unavailable original MP4 releases the lookup");
+        TBPlaybackLog(@"Playback failure https://media.example/videoplayback?signature=private-value");
+        TBPlaybackLog(@"Authorization: Bearer another-private-value");
+        NSString *snapshot = TBPlaybackLogSnapshot();
+        NSCAssert([snapshot rangeOfString:@"Playback failure [URL]"].location != NSNotFound, @"Keep safe playback context");
+        NSCAssert([snapshot rangeOfString:@"private-value"].location == NSNotFound, @"Redact signed URLs and authorization");
+        TBPlaybackLogClear();
+        NSCAssert(!TBPlaybackLogSnapshot().length, @"Clear persistent diagnostics");
         NSLog(@"Playback request lifetime, fallback, and cancellation fixtures passed");
     }
     return 0;

@@ -15,26 +15,18 @@ used in a GitHub repository with Actions enabled.
    its Mozilla/MPL-2.0 notice.
 3. Optionally prepare service configuration as below, then run
    `python3 tools/gen_assets.py Resources`.
-4. Create `Resources/licenses` and copy LICENSE, THIRD-PARTY-NOTICES.md,
-   `vendor/mbedtls/LICENSE` and `vendor/PSTCollectionView/LICENSE` there using
-   distinct filenames, as in the GitHub workflow:
-
+4. Fetch the MPL-2.0 text into Resources/licenses:
    ```sh
    mkdir -p Resources/licenses
-   cp LICENSE Resources/licenses/Tubie-LICENSE.txt
-   cp THIRD-PARTY-NOTICES.md Resources/licenses/THIRD-PARTY-NOTICES.txt
-   cp vendor/mbedtls/LICENSE Resources/licenses/mbedtls-LICENSE.txt
-   cp vendor/PSTCollectionView/LICENSE Resources/licenses/PSTCollectionView-LICENSE.txt
-   cp vendor/libwebp/COPYING Resources/licenses/libwebp-LICENSE.txt
-   cp vendor/libwebp/PATENTS Resources/licenses/libwebp-PATENTS.txt
-   cp vendor/libwebp/AUTHORS Resources/licenses/libwebp-AUTHORS.txt
+   curl -fsSL https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/MPL-2.0.txt -o Resources/licenses/Mozilla-MPL-2.0.txt
    ```
+   The Makefile collects the other license texts and generates the offline HTML page.
 5. Set `THEOS`, then run `make clean package FINALPACKAGE=1`.
    Use `THEOS_PACKAGE_SCHEME=rootless` only for the separate modern target.
 
 The first release of this fork is 0.5.8. Both package targets use
 `com.minhtridotnet.tubie` and produce a `.deb` in `packages/`. The GitHub
-workflow additionally creates `Tubie-0.5.9.ipa` and `Tubie-0.5.9-arm64.ipa` for the current release.
+workflow additionally creates `Tubie-0.5.10.ipa` and `Tubie-0.5.10-arm64.ipa` for the current release.
 
 ## Service configuration
 

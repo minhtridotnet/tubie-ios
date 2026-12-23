@@ -31,6 +31,9 @@ before-all::
 	ln -sf libobjc.A.tbd "$(IOS5_LINK_DIR)/libobjc.tbd"
 endif
 
+before-all::
+	python3 "$(THEOS_PROJECT_DIR)/tools/generate_licenses.py"
+
 APPLICATION_NAME := Tubie
 
 Tubie_FILES := $(wildcard vendor/PSTCollectionView/*.m)  $(wildcard src/*.m) $(wildcard src/*/*.m) \

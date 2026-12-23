@@ -50,6 +50,7 @@
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    if (self.parentComment) [self.comments addObject:self.parentComment];
 
     if ([self canPost]) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(self.replyParentId.length ? L(@"Reply") : L(@"Add")) style:UIBarButtonItemStyleBordered target:self action:@selector(composeTapped)];
@@ -114,7 +115,8 @@
 {
     if (!self.token.length) { self.messageLabel.text = L(@"Comments are turned off for this video."); self.messageLabel.hidden = NO; return; }
     self.loading = YES;
-    [self.spinner startAnimating];
+    if (self.parentComment) [self.footerSpinner startAnimating];
+    else [self.spinner startAnimating];
     __weak TBCommentsViewController *weakSelf = self;
     self.task = [TBInnertube comments:self.token completion:^(NSArray *comments, NSString *continuation, NSString *countText, NSError *error) {
         TBCommentsViewController *s = weakSelf;
@@ -123,10 +125,26 @@
         s.loadedOnce = YES;
         s.task = nil;
         [s.spinner stopAnimating];
-        if (error) { s.messageLabel.text = error.localizedDescription; s.messageLabel.hidden = NO; return; }
-        [s.comments setArray:comments ?: @[]];
+        [s.footerSpinner stopAnimating];
+        if (error) {
+            if (s.parentComment) {
+                [TBUtils alertWithTitle:L(@"Replies") message:error.localizedDescription];
+                [s.tableView reloadData];
+            } else {
+                s.messageLabel.text = error.localizedDescription;
+                s.messageLabel.hidden = NO;
+            }
+            return;
+        }
+        [s.comments removeAllObjects];
+        if (s.parentComment) [s.comments addObject:s.parentComment];
+        for (TBComment *comment in comments) {
+            if (s.parentComment && [comment.commentId isEqualToString:s.parentComment.commentId]) continue;
+            [s.comments addObject:comment];
+        }
+        if (!s.parentComment && s.onCount) s.onCount(countText.length ? countText : (!comments.count && !continuation.length ? @"0" : nil));
         s.nextToken = continuation;
-        if (countText.length) s.title = [NSString stringWithFormat:@"%@ (%@)", L(@"Comments"), countText];
+        if (!s.parentComment && countText.length) s.title = [NSString stringWithFormat:@"%@ (%@)", L(@"Comments"), countText];
         [s.tableView reloadData];
         if (!s.comments.count) { s.messageLabel.text = L(@"No comments yet."); s.messageLabel.hidden = NO; }
     }];
@@ -171,7 +189,9 @@
 {
     TBCommentCell *cell = [tableView dequeueReusableCellWithIdentifier:[TBCommentCell reuseIdentifier]];
     if (!cell) cell = [[TBCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:[TBCommentCell reuseIdentifier]];
-    [cell configureWithComment:self.comments[(NSUInteger)indexPath.row]];
+    TBComment *comment = self.comments[(NSUInteger)indexPath.row];
+    [cell configureWithComment:comment];
+    if (comment == self.parentComment) [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:NO];
     __weak TBCommentsViewController *weakSelf = self;
     cell.onLink = ^(NSString *url, UIView *anchor) { [TBNavigator openLink:[NSURL URLWithString:url] from:weakSelf anchor:anchor]; };
     return cell;
@@ -181,8 +201,9 @@
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     TBComment *comment = self.comments[(NSUInteger)indexPath.row];
-    if (comment.repliesToken.length) {
+    if (comment != self.parentComment && comment.repliesToken.length) {
         TBCommentsViewController *replies = [[TBCommentsViewController alloc] initWithToken:comment.repliesToken title:L(@"Replies")];
+        replies.parentComment = comment;
         replies.replyParentId = comment.commentId;   // (a signed-in account can reply here)
         [self.navigationController pushViewController:replies animated:YES];
     } else if (comment.authorChannelId.length) {
@@ -212,7 +233,7 @@
         if (!s) return;
         s.postTask = nil;
         if (error || !comment) { [TBUtils alertWithTitle:L(@"Comment") message:error.localizedDescription ?: L(@"The comment could not be posted.")]; return; }
-        [s.comments insertObject:comment atIndex:0];
+        [s.comments insertObject:comment atIndex:s.parentComment ? 1 : 0];
         s.messageLabel.hidden = YES;
         [s.tableView reloadData];
         [s.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:YES];

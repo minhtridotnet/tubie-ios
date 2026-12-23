@@ -214,6 +214,7 @@ static NSDictionary *TBParseAttributes(NSString *list)
 {
     NSMutableArray *variants = [NSMutableArray array];
     NSMutableDictionary *audioByGroup = [NSMutableDictionary dictionary];
+    NSMutableDictionary *allAudioByGroup = [NSMutableDictionary dictionary];
     NSDictionary *pending = nil;
     for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
         NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -232,6 +233,9 @@ static NSDictionary *TBParseAttributes(NSString *list)
             if (a[@"DEFAULT"]) track[@"audioIsDefault"] = @([a[@"DEFAULT"] isEqualToString:@"YES"]);
             r.audioRank = [self audioRankForTrack:track];
             if (TBTrackContains(TBTrackString(a[@"CHARACTERISTICS"]), @"describes-video")) r.audioRank = TBAudioDescriptive;
+            NSMutableArray *tracks = allAudioByGroup[group];
+            if (!tracks) { tracks = [NSMutableArray array]; allAudioByGroup[group] = tracks; }
+            [tracks addObject:r];
             TBAudioRendition *previous = audioByGroup[group];
             if (!previous || r.audioRank > previous.audioRank) audioByGroup[group] = r;
             continue;
@@ -270,7 +274,20 @@ static NSDictionary *TBParseAttributes(NSString *list)
         if (a.bandwidth != b.bandwidth) return a.bandwidth < b.bandwidth ? NSOrderedAscending : NSOrderedDescending;
         return NSOrderedSame;
     }];
-    if (renditions) *renditions = [audioByGroup allValues];
+    if (renditions) {
+        for (NSString *group in audioByGroup) {
+            TBAudioRendition *primary = audioByGroup[group];
+            NSMutableArray *alternates = [NSMutableArray array];
+            NSMutableSet *names = [NSMutableSet setWithObject:primary.name];
+            for (TBAudioRendition *track in allAudioByGroup[group]) {
+                if (!track.url.length || [names containsObject:track.name]) continue;
+                [alternates addObject:track];
+                [names addObject:track.name];
+            }
+            primary.alternates = alternates;
+        }
+        *renditions = [audioByGroup allValues];
+    }
     return compatible;
 }
 

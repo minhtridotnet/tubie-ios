@@ -26,7 +26,7 @@ jobs:
         run: |
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Net/TBRemux.m -o /tmp/check-playback
           /tmp/check-playback
-          clang -fobjc-arc -g -fsanitize=address,undefined -Wno-incomplete-implementation -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback_request.m src/YouTube/TBPlaybackRequest.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m -o /tmp/check-playback-request
+          clang -fobjc-arc -g -fsanitize=address,undefined -Wno-incomplete-implementation -framework Foundation -Isrc/YouTube -Isrc/Net -Isrc/Util tools/check_playback_request.m src/YouTube/TBPlaybackRequest.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Util/TBPlaybackLog.m -o /tmp/check-playback-request
           /tmp/check-playback-request
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_studio.m src/YouTube/TBStudioReports.m -o /tmp/check-studio
           /tmp/check-studio
@@ -154,18 +154,11 @@ jobs:
           mkdir -p vendor/libwebp
           tar -xzf /tmp/libwebp.tar.gz -C vendor/libwebp --strip-components=1
 
-      - name: Collect license texts (shipped inside the app)
+      - name: Collect licenses and generate HTML
         run: |
-          set -e
-          rm -rf Resources/licenses && mkdir -p Resources/licenses
-          cp LICENSE Resources/licenses/Tubie-LICENSE.txt
-          cp THIRD-PARTY-NOTICES.md Resources/licenses/THIRD-PARTY-NOTICES.txt
-          cp vendor/mbedtls/LICENSE Resources/licenses/mbedtls-LICENSE.txt
-          cp vendor/PSTCollectionView/LICENSE Resources/licenses/PSTCollectionView-LICENSE.txt
-          cp vendor/libwebp/COPYING Resources/licenses/libwebp-LICENSE.txt
-          cp vendor/libwebp/PATENTS Resources/licenses/libwebp-PATENTS.txt
-          cp vendor/libwebp/AUTHORS Resources/licenses/libwebp-AUTHORS.txt
-          ls -la Resources/licenses
+          mkdir -p Resources/licenses
+          curl -fsSL https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/MPL-2.0.txt -o Resources/licenses/Mozilla-MPL-2.0.txt
+          python3 tools/generate_licenses.py
 
       - name: Generate icons and launch images
         run: |
@@ -244,7 +237,7 @@ jobs:
           echo "== staged app =="
           APP=$(find .theos/_ -type d -name Tubie.app | head -n1)
           test -n "$APP"
-          for name in Tubie-LICENSE.txt THIRD-PARTY-NOTICES.txt mbedtls-LICENSE.txt PSTCollectionView-LICENSE.txt; do
+          for name in Tubie-LICENSE.txt THIRD-PARTY-NOTICES.txt mbedtls-LICENSE.txt PSTCollectionView-LICENSE.txt libwebp-LICENSE.txt Mozilla-MPL-2.0.txt licenses.html; do
             test -s "$APP/licenses/$name"
           done
           test -s "$APP/cacert.pem"

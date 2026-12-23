@@ -483,6 +483,16 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
 
 #pragma mark - Requests
 
+static NSString *TBCommentCountLabel(NSString *text)
+{
+    if (!text.length || [text rangeOfCharacterFromSet:[NSCharacterSet decimalDigitCharacterSet]].location == NSNotFound) return nil;
+    NSString *value = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([[value lowercaseString] hasSuffix:@" comments"]) value = [value substringToIndex:value.length - @" comments".length];
+    else if ([[value lowercaseString] hasSuffix:@" comment"]) value = [value substringToIndex:value.length - @" comment".length];
+    else if ([[value lowercaseString] hasPrefix:@"comments "]) value = [value substringFromIndex:@"comments ".length];
+    return value;
+}
+
 @implementation TBInnertube
 
 + (NSString *)visitorData
@@ -1067,9 +1077,15 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
                 NSString *token = nil;
                 [self itemsInNode:section continuation:&token];
                 info.commentsToken = token;
+                NSDictionary *messageRenderer = TBFindFirst(section, @"messageRenderer");
+                NSString *message = TBText(messageRenderer[@"text"]);
+                if (message.length && ([message rangeOfString:@"comments are turned off" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                    [message rangeOfString:@"comments are disabled" options:NSCaseInsensitiveSearch].location != NSNotFound)) info.commentsDisabled = YES;
             } else if ([identifier isEqualToString:@"comments-entry-point"]) {
                 NSDictionary *entry = TBFindFirst(section, @"commentsEntryPointHeaderRenderer");
                 info.commentCountText = TBText(entry[@"commentCount"]);
+                if (!info.commentCountText.length) info.commentCountText = TBText(entry[@"commentCountText"]);
+                if (TBBool(entry[@"commentsDisabled"])) info.commentsDisabled = YES;
             }
         }
         if (!info.commentsToken.length) {
@@ -1080,9 +1096,24 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
                     NSString *token = nil;
                     [self itemsInNode:p[@"content"] continuation:&token];
                     if (token.length) info.commentsToken = token;
+                    NSDictionary *header = TBFindFirst(p[@"header"], @"engagementPanelTitleHeaderRenderer");
+                    if (!info.commentCountText.length) info.commentCountText = TBText(header[@"contextualInfo"]);
                 }
             }
         }
+        if (!info.commentCountText.length) {
+            NSDictionary *entry = TBFindFirst(results, @"commentsEntryPointHeaderRenderer");
+            info.commentCountText = TBText(entry[@"commentCount"]) ?: TBText(entry[@"commentCountText"]);
+        }
+        if (!info.commentsToken.length) {
+            // A disabled entry is distinct from a missing continuation or a zero-count thread.
+            NSDictionary *entry = TBFindFirst(results, @"commentsEntryPointHeaderRenderer");
+            if (TBBool(entry[@"commentsDisabled"]) || TBFindFirst(results, @"commentsDisabledRenderer")) info.commentsDisabled = YES;
+            NSString *message = TBText(entry[@"headerText"]) ?: TBText(entry[@"title"]);
+            if (message.length && ([message rangeOfString:@"comments are turned off" options:NSCaseInsensitiveSearch].location != NSNotFound || [message rangeOfString:@"comments are disabled" options:NSCaseInsensitiveSearch].location != NSNotFound)) info.commentsDisabled = YES;
+            if (!info.commentsDisabled && !info.commentCountText.length && entry && TBBool(entry[@"isEmpty"])) info.commentCountText = @"0";
+        }
+        info.commentCountText = TBCommentCountLabel(info.commentCountText);
         NSString *relatedNext = nil;
         info.related = [self itemsInNode:results[@"secondaryResults"] continuation:&relatedNext];
         info.relatedContinuation = relatedNext;
@@ -1190,7 +1221,7 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
         next = tokens.lastObject;
         NSDictionary *header = TBFindFirst(response, @"commentsHeaderRenderer");
         NSString *countText = TBText(header[@"countText"]) ?: TBText(header[@"commentsCount"]);
-        completion(comments, next, countText, nil);
+        completion(comments, next, TBCommentCountLabel(countText), nil);
     }];
 }
 
@@ -1249,6 +1280,7 @@ static NSString *TBGenerateCPN(void)
         candidate.height = [TBPlayerClient progressiveHeightForFormat:format];
         candidate.duration = TBDbl(format[@"approxDurationMs"]) / 1000.0;
         candidate.audioTrackId = TBStr(TBDict(format[@"audioTrack"])[@"id"]);
+        candidate.audioTrackName = TBText(TBDict(format[@"audioTrack"])[@"displayName"]);
         candidate.audioRank = [TBMediaSelection audioRankForFormat:format trackRanks:trackRanks];
         info.bestAudioRank = MAX(info.bestAudioRank, candidate.audioRank);
         [progressive addObject:candidate];
@@ -1302,7 +1334,7 @@ static NSString *TBGenerateCPN(void)
         d.audioRank = [TBMediaSelection audioRankForFormat:format trackRanks:trackRanks];
         if (audio) info.bestAudioRank = MAX(info.bestAudioRank, d.audioRank);
         d.isDefaultAudio = d.audioRank >= TBAudioDefault;
-        d.audioTrackName = TBStr(track[@"displayName"]);
+        d.audioTrackName = TBText(track[@"displayName"]);
         d.audioTrackId = TBStr(track[@"id"]);
         if (d.indexEnd <= d.indexStart || d.indexEnd > 2000000) {
             if (!info.liveBroadcastEnded || d.contentLength <= 0 || d.duration <= 0 || d.indexEnd > 2000000) continue;
@@ -1321,6 +1353,13 @@ static NSString *TBGenerateCPN(void)
         if (!bestAudio || a.audioRank > bestAudio.audioRank || (a.audioRank == bestAudio.audioRank && a.bitrate > bestAudio.bitrate)) bestAudio = a;
     }
     info.dashAudio = bestAudio;
+    NSMutableDictionary *audioById = [NSMutableDictionary dictionary];
+    for (TBDashFormat *audio in dashAudio) {
+        if (!audio.audioTrackId.length || !audio.url.length) continue;
+        TBDashFormat *previous = audioById[audio.audioTrackId];
+        if (!previous || audio.bitrate > previous.bitrate) audioById[audio.audioTrackId] = audio;
+    }
+    info.dashAudioCandidates = [audioById allValues];
     NSMutableArray *tracks = [NSMutableArray array];
     for (id t in TBArr(TBDict(TBDict(response[@"captions"])[@"playerCaptionsTracklistRenderer"])[@"captionTracks"])) {
         NSDictionary *track = TBDict(t);
@@ -1357,6 +1396,7 @@ static NSString *TBGenerateCPN(void)
         info.mediaUserAgent = mediaHeaders[@"User-Agent"];
         for (TBDashFormat *d in info.dashVideo) if (!d.httpHeaders.count) d.httpHeaders = mediaHeaders;
         if (info.dashAudio && !info.dashAudio.httpHeaders.count) info.dashAudio.httpHeaders = mediaHeaders;
+        for (TBDashFormat *d in info.dashAudioCandidates) if (!d.httpHeaders.count) d.httpHeaders = mediaHeaders;
     };
     void (^authenticatedFallback)(TBPlayerInfo *, NSError *) = ^(TBPlayerInfo *anonInfo, NSError *anonError) {
         if (outer.isCancelled) return;

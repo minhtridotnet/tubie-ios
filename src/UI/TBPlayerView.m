@@ -26,8 +26,7 @@ static void *TBVolumeContext = &TBVolumeContext;
 @property (nonatomic, strong) UIButton *closeButton;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIButton *subtitleButton;
-@property (nonatomic, strong) UIButton *qualityButton;
-@property (nonatomic, strong) UIButton *speedButton;
+@property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *backButton;
 @property (nonatomic, strong) UIButton *forwardButton;
@@ -121,21 +120,14 @@ static void *TBVolumeContext = &TBVolumeContext;
         [_subtitleButton addTarget:self action:@selector(channelTapped) forControlEvents:UIControlEventTouchUpInside];
         _subtitleButton.accessibilityLabel = L(@"Channel");
         [_controls addSubview:_subtitleButton];
-        _qualityButton = [UIButton buttonWithType:UIButtonTypeCustom];
-        _qualityButton.accessibilityLabel = L(@"Quality");
-        _qualityButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-        [_qualityButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [_qualityButton setBackgroundImage:[t darkPillImage] forState:UIControlStateNormal];
-        [_qualityButton addTarget:self action:@selector(qualityTapped) forControlEvents:UIControlEventTouchUpInside];
-        [_controls addSubview:_qualityButton];
-        _speedButton = [UIButton buttonWithType:UIButtonTypeCustom];
-        _speedButton.accessibilityLabel = L(@"Speed");
-        _speedButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-        [_speedButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [_speedButton setBackgroundImage:[t darkPillImage] forState:UIControlStateNormal];
-        [_speedButton addTarget:self action:@selector(speedTapped) forControlEvents:UIControlEventTouchUpInside];
-        _speedButton.hidden = YES;
-        [_controls addSubview:_speedButton];
+        _settingsButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        _settingsButton.accessibilityLabel = L(@"Playback settings");
+        [_settingsButton setImage:[t gearIconWhite] forState:UIControlStateNormal];
+        _settingsButton.hidden = YES;
+        _settingsButton.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+        _settingsButton.layer.cornerRadius = 20;
+        [_settingsButton addTarget:self action:@selector(settingsTapped) forControlEvents:UIControlEventTouchUpInside];
+        [_controls addSubview:_settingsButton];
 
         _playButton = [self iconButtonWithImage:[t playIcon] action:@selector(playTapped)];
         _playButton.accessibilityLabel = L(@"Play");
@@ -348,9 +340,17 @@ static void *TBVolumeContext = &TBVolumeContext;
     self.playButton.accessibilityLabel = self.replay ? L(@"Replay") : (self.playing ? L(@"Pause") : L(@"Play"));
 }
 
+- (void)setZoomMode:(NSInteger)zoomMode
+{
+    _zoomMode = self.fullscreen ? MAX(0, MIN(3, zoomMode)) : 0;
+    [self reloadGestureSettings];
+    [self setNeedsLayout];
+}
+
 - (void)setFullscreen:(BOOL)fullscreen
 {
     _fullscreen = fullscreen;
+    if (!fullscreen) self.zoomMode = 0;
     [self.fullscreenButton setImage:[[TBTheme shared] fullscreenIconEnter:!fullscreen] forState:UIControlStateNormal];
     self.fullscreenButton.accessibilityLabel = fullscreen ? L(@"Exit full screen") : L(@"Full screen");
     [self reloadGestureSettings];
@@ -382,22 +382,18 @@ static void *TBVolumeContext = &TBVolumeContext;
 - (void)setQualityTitle:(NSString *)qualityTitle
 {
     _qualityTitle = [qualityTitle copy];
-    [self.qualityButton setTitle:qualityTitle.length ? [qualityTitle stringByAppendingString:@" ▾"] : @"" forState:UIControlStateNormal];
-    self.qualityButton.hidden = qualityTitle.length == 0;
+    self.settingsButton.hidden = qualityTitle.length == 0;
     [self setNeedsLayout];
 }
 
 - (void)setSpeedTitle:(NSString *)speedTitle
 {
     _speedTitle = [speedTitle copy];
-    [self.speedButton setTitle:speedTitle ?: @"" forState:UIControlStateNormal];
-    self.speedButton.hidden = speedTitle.length == 0 || self.isLive;
     [self setNeedsLayout];
 }
 
 - (void)updateModeViews
 {
-    self.speedButton.hidden = self.speedTitle.length == 0 || self.isLive;
     if (self.isLive) [self endHold];
     self.liveButton.hidden = !self.isLive;
     self.slider.hidden = self.isLive;
@@ -498,12 +494,8 @@ static void *TBVolumeContext = &TBVolumeContext;
 
 - (void)closeTapped { [self.delegate playerViewDidTapClose:self]; }
 - (void)playTapped { [self.delegate playerViewDidTapPlayPause:self]; [self showControls:YES animated:NO]; }
-- (void)qualityTapped { [self.delegate playerViewDidTapQuality:self fromView:self.qualityButton]; }
-- (void)speedTapped
-{
-    if ([self.delegate respondsToSelector:@selector(playerViewDidTapSpeed:fromView:)]) [self.delegate playerViewDidTapSpeed:self fromView:self.speedButton];
-    [self showControls:YES animated:NO];
-}
+- (void)settingsTapped { [self.delegate playerViewDidTapSettings:self fromView:self.settingsButton]; }
+
 - (void)chatTapped { [self.delegate playerViewDidTapChat:self]; [self showControls:YES animated:NO]; }
 - (void)fullscreenTapped { [self.delegate playerViewDidTapFullscreen:self]; [self showControls:YES animated:NO]; }
 - (void)channelTapped { [self.delegate playerViewDidTapChannel:self]; }
@@ -610,7 +602,7 @@ static void *TBVolumeContext = &TBVolumeContext;
     BOOL enabled = self.advancedGesturesEnabled;
     self.doubleTap.enabled = enabled && !self.isLive && [TBSettings skipGesture];
     self.twoFingerTap.enabled = enabled && [TBSettings twoFingerTapGesture];
-    self.pinch.enabled = enabled && [TBSettings pinchFullscreenGesture];
+    self.pinch.enabled = enabled && self.zoomMode == 0 && [TBSettings pinchFullscreenGesture];
     self.pan.enabled = enabled && self.fullscreen && [TBSettings volumeBrightnessGesture];
     self.minimizePan.enabled = enabled && !self.fullscreen && !self.isLive && !self.minimizeButtonHidden &&
         [self.delegate respondsToSelector:@selector(playerView:minimizeDrag:)];
@@ -891,7 +883,12 @@ static void *TBVolumeContext = &TBVolumeContext;
 {
     [super layoutSubviews];
     CGRect b = self.bounds;
+    self.clipsToBounds = YES;
+    self.videoView.transform = CGAffineTransformIdentity;
     self.videoView.frame = b;
+    self.playerLayer.videoGravity = self.zoomMode == 1 ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    CGFloat scale = self.zoomMode == 2 ? 1.5 : (self.zoomMode == 3 ? 2.0 : 1.0);
+    self.videoView.transform = CGAffineTransformMakeScale(scale, scale);
     self.controls.frame = b;
     CGFloat top = self.topInset;
     // (the controls keep clear of the notch's sides and the home indicator; the gradients run to the edges)
@@ -905,14 +902,10 @@ static void *TBVolumeContext = &TBVolumeContext;
     self.closeButton.frame = CGRectMake(left + 4, top + 2, 40, 40);
     CGFloat textX = left + 48;
     self.minimizeButton.frame = self.closeButton.frame;
-    // the pills at the right end of the top bar: the quality, then the speed left of it; the title stops before them
-    CGFloat pillX = b.size.width - right - 8, textEnd = pillX;
-    for (UIButton *pill in @[ self.qualityButton, self.speedButton ]) {
-        if (pill.hidden) continue;
-        CGFloat w = ceil([pill.currentTitle sizeWithFont:pill.titleLabel.font].width) + 16;
-        pill.frame = CGRectMake(pillX - w, top + 11, w, 22);
-        textEnd = pillX - w;
-        pillX = textEnd - 6;
+    CGFloat textEnd = b.size.width - right - 8;
+    if (!self.settingsButton.hidden) {
+        self.settingsButton.frame = CGRectMake(textEnd - 40, top + 2, 40, 40);
+        textEnd -= 46;
     }
     CGFloat textW = MAX(0, textEnd - 8 - textX);
     self.titleLabel.frame = CGRectMake(textX, top + 4, textW, 20);
@@ -970,13 +963,13 @@ static void *TBVolumeContext = &TBVolumeContext;
         self.statusLabel.frame = CGRectMake(x, y + 13, MAX(0, rightX - x - 4), 18);
     } else if (centered) {
         self.timeLabel.frame = CGRectMake(left + 8, y + 17, MAX(0, rightX - left - 12), 20);
-        self.slider.frame = CGRectMake(left + 8, y + 44, MAX(0, b.size.width - left - right - 16), 22);
+        self.slider.frame = CGRectMake(left + 8, y + 40, MAX(0, b.size.width - left - right - 16), 22);
         self.statusLabel.frame = CGRectZero;
     } else {
         CGFloat timeW = narrow ? 80 : 110;
         self.timeLabel.frame = CGRectMake(rightX - timeW, y + 13, timeW, 18);
         rightX -= timeW + 6;
-        self.slider.frame = CGRectMake(x, y + 7, MAX(0, rightX - x), 30);
+        self.slider.frame = CGRectMake(x, y + 3, MAX(0, rightX - x), 30);
         self.statusLabel.frame = CGRectZero;
     }
     // chapters drawn over the scrubber (videos only)

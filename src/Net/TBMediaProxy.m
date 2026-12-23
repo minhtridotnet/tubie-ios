@@ -1,3 +1,4 @@
+#import "TBPlaybackLog.h"
 #import "TBMediaProxy.h"
 #import "TBMediaSelection.h"
 #import "TBHTTPRequest.h"
@@ -226,7 +227,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     @synchronized (self) {
         if (self.listenFD >= 0) {
             if (TBProxyPortAnswers(self.port)) return YES;
-            TBLog(@"Media proxy: port %u does not answer any more, starting again", self.port);
+            TBPlaybackLog(@"Media proxy: port %u does not answer any more, starting again", self.port);
             close(self.listenFD);   // (the accept thread of that socket ends with the error this gives it)
             self.listenFD = -1;
         }
@@ -238,7 +239,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
 - (BOOL)startServer
 {
     int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (fd < 0) { TBLog(@"Media proxy: no socket (%d)", errno); return NO; }
+    if (fd < 0) { TBPlaybackLog(@"Media proxy: no socket (%d)", errno); return NO; }
     int yes = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     struct sockaddr_in addr;
@@ -249,7 +250,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t length = sizeof(addr);
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 32) != 0 || getsockname(fd, (struct sockaddr *)&addr, &length) != 0) {
-        TBLog(@"Media proxy: cannot listen (%d)", errno);
+        TBPlaybackLog(@"Media proxy: cannot listen (%d)", errno);
         close(fd);
         return NO;
     }
@@ -264,7 +265,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     [self.fileOrder removeAllObjects];
     [self.playlistOrder removeAllObjects];
     [NSThread detachNewThreadSelector:@selector(acceptLoop:) toTarget:self withObject:@(fd)];
-    TBLog(@"Media proxy listening on 127.0.0.1:%u", self.port);
+    TBPlaybackLog(@"Media proxy listening on 127.0.0.1:%u", self.port);
     return YES;
 }
 
@@ -281,7 +282,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
                 if (err == EINTR) continue;
                 if (self.listenFD != listenFD) return;   // closed by ensureRunning: another socket took over
                 if (++failures < 6) { usleep(100000); continue; }
-                TBLog(@"Media proxy: accept keeps failing (%d), the listening socket is given up", err);
+                TBPlaybackLog(@"Media proxy: accept keeps failing (%d), the listening socket is given up", err);
                 @synchronized (self) {
                     if (self.listenFD == listenFD) {
                         close(listenFD);
@@ -502,7 +503,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     @synchronized (self) { entry = self.entries[parts[3]]; }
     if (self.logRequests) {
         NSString *range = headers[@"range"];
-        TBLog(@"Proxy %@ %@/%@/%@%@ -> %@", method, kind, parts[3], rest.length > 40 ? [rest substringToIndex:40] : rest,
+        TBPlaybackLog(@"Proxy %@ %@%@ -> %@", method, kind,
               range.length ? [NSString stringWithFormat:@" [%@]", range] : @"", entry ? (entry.url.host ?: @"text") : @"unknown entry");
     }
     if (!entry) { [self countServed:@"HTTP 404" bytes:0]; TBSendStatus(fd, 404); return; }
@@ -599,7 +600,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
             }
             NSString *type = [hdrs[@"content-type"] lowercaseString] ?: @"";
             if (weakSelf.logRequests && expectedType) {
-                TBLog(@"Proxy MP4 range: status %ld, Content-Range %@, Content-Length %@",
+                TBPlaybackLog(@"Proxy MP4 range: status %ld, Content-Range %@, Content-Length %@",
                       (long)status, hdrs[@"content-range"] ?: @"-", hdrs[@"content-length"] ?: @"-");
             }
             playlist = status < 300 && (playlistByName || [type rangeOfString:@"mpegurl"].location != NSNotFound);
@@ -638,7 +639,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         r.onComplete = ^(NSError *error) { failure = error; };
         [r runSynchronously];
         if (self.logRequests && !playlist && !redirect) {
-            TBLog(@"Proxy %@ done: %@, %lu bytes%@%@", label, servedType ?: @"no head", (unsigned long)sentBytes, broken ? @", player let go" : @"",
+            TBPlaybackLog(@"Proxy %@ done: %@, %lu bytes%@%@", label, servedType ?: @"no head", (unsigned long)sentBytes, broken ? @", player let go" : @"",
                   failure ? [NSString stringWithFormat:@", %@", failure.localizedDescription] : @"");
         }
         if (broken) return;
@@ -650,16 +651,16 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         }
         if (redirect.host.length) { url = redirect; continue; }
         if (playlist) {
-            if (failure) { TBLog(@"Media proxy: playlist %@ failed: %@", url.host, failure.localizedDescription); [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return; }
+            if (failure) { TBPlaybackLog(@"Media proxy: playlist %@ failed: %@", url.host, failure.localizedDescription); [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return; }
             NSString *text = [[NSString alloc] initWithData:collected encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:collected encoding:NSISOLatin1StringEncoding] ?: @"";
             if (recordingDuration > 0 && ![TBMediaSelection duration:[TBMediaSelection completedPlaylistDuration:text] coversRecording:recordingDuration]) {
-                TBLog(@"Media proxy: refusing an incomplete broadcast recording from %@", url.host);
+                TBPlaybackLog(@"Media proxy: refusing an incomplete broadcast recording from %@", url.host);
                 [self countServed:@"HTTP 502" bytes:0];
                 TBSendStatus(fd, 502);
                 return;
             }
             if ([UIDevice currentDevice].systemVersion.integerValue < 10 && ![TBMediaSelection legacyPlaylistIsCompatible:text baseURL:url]) {
-                TBLog(@"Media proxy: refusing an incompatible legacy HLS playlist from %@", url.host);
+                TBPlaybackLog(@"Media proxy: refusing an incompatible legacy HLS playlist from %@", url.host);
                 [self countServed:@"HTTP 415" bytes:0];
                 TBSendStatus(fd, 415);
                 return;
@@ -669,16 +670,16 @@ static BOOL TBProxyPortAnswers(uint16_t port)
                 if (!text) { [self countServed:@"HTTP 415" bytes:0]; TBSendStatus(fd, 415); return; }
             }
             NSString *rewritten = [self rewritePlaylist:text baseURL:url viaDirectory:viaDirectory userAgent:playerHeaders[@"user-agent"]];
-            if (self.logRequests) TBLog(@"Proxy playlist from %@: %lu bytes, status %ld, %lu lines", url.host, (unsigned long)collected.length, (long)playlistStatus, (unsigned long)[rewritten componentsSeparatedByString:@"\n"].count);
+            if (self.logRequests) TBPlaybackLog(@"Proxy playlist from %@: %lu bytes, status %ld, %lu lines", url.host, (unsigned long)collected.length, (long)playlistStatus, (unsigned long)[rewritten componentsSeparatedByString:@"\n"].count);
             [self sendPlaylist:rewritten method:method to:fd];
             return;
         }
         if (!headSent) {
-            if (failure) TBLog(@"Media proxy: %@ failed: %@", url.host, failure.localizedDescription);
+            if (failure) TBPlaybackLog(@"Media proxy: %@ failed: %@", url.host, failure.localizedDescription);
             [self countServed:@"HTTP 502" bytes:0];
             TBSendStatus(fd, 502);
         } else if (self.logRequests && failure) {
-            TBLog(@"Proxy: %@ broke off: %@", url.host, failure.localizedDescription);
+            TBPlaybackLog(@"Proxy: %@ broke off: %@", url.host, failure.localizedDescription);
         }
         return;
     }
@@ -784,11 +785,11 @@ static BOOL TBProxyPortAnswers(uint16_t port)
         }
         if (!index) {
             entry.indexError = problem ?: @"unreadable index";
-            TBLog(@"Remux: the index of itag %ld could not be read: %@", (long)entry.dash.itag, entry.indexError);
+            TBPlaybackLog(@"Remux: the index of itag %ld could not be read: %@", (long)entry.dash.itag, entry.indexError);
             if (error) *error = entry.indexError;
             return nil;
         }
-        TBLog(@"Remux: itag %ld (%@) has %lu fragments, timescale %u%@", (long)entry.dash.itag, entry.dash.codecs, (unsigned long)index.fragments.count, index.timescale,
+        TBPlaybackLog(@"Remux: itag %ld (%@) has %lu fragments, timescale %u%@", (long)entry.dash.itag, entry.dash.codecs, (unsigned long)index.fragments.count, index.timescale,
               index.editOffset ? [NSString stringWithFormat:@", edit %lld", index.editOffset] : @"");
         entry.index = index;
         return index;
@@ -812,7 +813,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     converted = entry.dash.isAudio ? [index packedAudioForFragment:number data:raw error:error] : [index transportStreamForFragment:number data:raw error:error];
     if (converted.length) {
         [self.segmentCache setObject:converted forKey:key cost:converted.length];
-        if (self.logRequests) TBLog(@"Remux itag %ld fragment %lu: %lu -> %lu bytes, fetch %.2f s, convert %.2f s", (long)entry.dash.itag, (unsigned long)number,
+        if (self.logRequests) TBPlaybackLog(@"Remux itag %ld fragment %lu: %lu -> %lu bytes, fetch %.2f s, convert %.2f s", (long)entry.dash.itag, (unsigned long)number,
                                     (unsigned long)raw.length, (unsigned long)converted.length, fetched - started, [NSDate timeIntervalSinceReferenceDate] - fetched);
     }
     return converted;
@@ -844,7 +845,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     if (!index) { [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return; }
     if ([name isEqualToString:TBProxyPlaylistName]) {
         if (entry.dash.recordingDuration > 0 && ![self prepareRecordingDashFormat:entry.dash error:&problem]) {
-            TBLog(@"Recording itag %ld first fragment unavailable: %@", (long)entry.dash.itag, problem);
+            TBPlaybackLog(@"Recording itag %ld first fragment unavailable: %@", (long)entry.dash.itag, problem);
             [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return;
         }
         [self sendPlaylist:[index mediaPlaylist] method:method to:fd];
@@ -855,7 +856,7 @@ static BOOL TBProxyPortAnswers(uint16_t port)
     if (!numeric || n < 0 || (NSUInteger)n >= index.fragments.count) { [self countServed:@"HTTP 404" bytes:0]; TBSendStatus(fd, 404); return; }
     NSData *converted = [self convertedFragmentForEntry:entry index:index number:(NSUInteger)n error:&problem];
     if (!converted.length) {
-        TBLog(@"Remux: fragment %ld of itag %ld could not be served: %@", (long)n, (long)entry.dash.itag, problem);
+        TBPlaybackLog(@"Remux: fragment %ld of itag %ld could not be served: %@", (long)n, (long)entry.dash.itag, problem);
         [self countServed:@"HTTP 502" bytes:0]; TBSendStatus(fd, 502); return;
     }
     NSString *type = entry.dash.isAudio ? @"audio/aac" : @"video/MP2T";

@@ -28,6 +28,10 @@ typedef NS_ENUM(NSInteger, TBCommentGIFMode) { TBCommentGIFOff, TBCommentGIFStat
 + (void)setProgressiveOnly:(BOOL)value;
 + (float)playbackRate;              // the speed picked in the player (0.5-2), kept for the next videos; 1 = normal
 + (void)setPlaybackRate:(float)value;
++ (BOOL)cinemaMode;
++ (void)setCinemaMode:(BOOL)value;
++ (NSInteger)thumbnailQuality; // 0 low, 1 medium, 2 high
++ (void)setThumbnailQuality:(NSInteger)value;
 + (BOOL)centeredControls;
 + (void)setCenteredControls:(BOOL)value;
 + (TBCommentGIFMode)commentGIFMode;

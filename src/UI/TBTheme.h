@@ -59,6 +59,7 @@
 - (UIImage *)fullscreenIconEnter:(BOOL)enter;
 - (UIImage *)chatIconOn:(BOOL)on;
 - (UIImage *)gearIconWhite;
+- (UIImage *)videoActionIcon:(NSUInteger)action color:(UIColor *)color;
 - (UIImage *)closeIconWhite;
 - (UIImage *)backChevronWhite;
 - (UIImage *)minimizeChevronWhite;          // downward chevron: minimise the player to the floating mini bar

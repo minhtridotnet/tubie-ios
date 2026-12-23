@@ -1,3 +1,4 @@
+#import "TBPlaybackLog.h"
 #import "TBShortsViewController.h"
 #import "TBNavigator.h"
 #import "TBPlayback.h"
@@ -13,6 +14,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 static void *TBShortStatusContext = &TBShortStatusContext;
+static void *TBShortSizeContext = &TBShortSizeContext;
 
 @interface TBShortLayerView : UIView
 @end
@@ -24,6 +26,15 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 @property (nonatomic, strong) NSArray *videos;
 @property (nonatomic) NSUInteger index;
 @property (nonatomic, strong) TBShortLayerView *videoView;
+@property (nonatomic, strong) UIView *page;
+@property (nonatomic, strong) UIImageView *adjacentPoster;
+@property (nonatomic, strong) UIPanGestureRecognizer *pagePan;
+@property (nonatomic, strong) id adjacentToken;
+@property (nonatomic) NSInteger adjacentIndex;
+@property (nonatomic) BOOL pageTransition;
+@property (nonatomic) NSUInteger transitionGeneration;
+@property (nonatomic) CGFloat videoAspect;
+@property (nonatomic, strong) UIImage *transitionPoster;
 @property (nonatomic, strong) UIImageView *poster;
 @property (nonatomic, strong) UIImageView *shade;
 @property (nonatomic, strong) UIButton *closeButton;
@@ -84,20 +95,31 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor blackColor];
     TBTheme *t = [TBTheme shared];
+    self.videoAspect = 9.0 / 16.0;
+    self.adjacentIndex = -1;
+    self.view.clipsToBounds = YES;
+    self.adjacentPoster = [[UIImageView alloc] initWithFrame:CGRectZero];
+    self.adjacentPoster.contentMode = UIViewContentModeScaleAspectFit;
+    self.adjacentPoster.backgroundColor = [UIColor blackColor];
+    self.adjacentPoster.hidden = YES;
+    [self.view addSubview:self.adjacentPoster];
+    self.page = [[UIView alloc] initWithFrame:self.view.bounds];
+    self.page.backgroundColor = [UIColor blackColor];
+    [self.view addSubview:self.page];
 
     self.poster = [[UIImageView alloc] initWithFrame:self.view.bounds];
     self.poster.contentMode = UIViewContentModeScaleAspectFit;
-    self.poster.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:self.poster];
+
+    [self.page addSubview:self.poster];
 
     self.videoView = [[TBShortLayerView alloc] initWithFrame:self.view.bounds];
     self.videoView.backgroundColor = [UIColor clearColor];
-    self.videoView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
     ((AVPlayerLayer *)self.videoView.layer).videoGravity = AVLayerVideoGravityResizeAspect;
-    [self.view addSubview:self.videoView];
+    [self.page addSubview:self.videoView];
 
     self.shade = [[UIImageView alloc] initWithImage:[t controlsGradientImageTop:NO]];
-    [self.view addSubview:self.shade];
+    [self.page addSubview:self.shade];
 
     self.closeButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [self.closeButton setImage:[t closeIconWhite] forState:UIControlStateNormal];
@@ -122,7 +144,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.titleLabel.numberOfLines = 3;
     self.titleLabel.shadowColor = [UIColor colorWithWhite:0 alpha:0.8];
     self.titleLabel.shadowOffset = CGSizeMake(0, 1);
-    [self.view addSubview:self.titleLabel];
+    [self.page addSubview:self.titleLabel];
 
     self.channelButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.channelButton.titleLabel.font = [UIFont boldSystemFontOfSize:13];
@@ -132,7 +154,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     [self.channelButton setTitleShadowColor:[UIColor colorWithWhite:0 alpha:0.8] forState:UIControlStateNormal];
     [self.channelButton addTarget:self action:@selector(channelTapped) forControlEvents:UIControlEventTouchUpInside];
     self.channelButton.accessibilityLabel = L(@"Channel");
-    [self.view addSubview:self.channelButton];
+    [self.page addSubview:self.channelButton];
 
     self.viewsLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.viewsLabel.backgroundColor = [UIColor clearColor];
@@ -140,23 +162,23 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.viewsLabel.font = [UIFont systemFontOfSize:12];
     self.viewsLabel.shadowColor = [UIColor colorWithWhite:0 alpha:0.8];
     self.viewsLabel.shadowOffset = CGSizeMake(0, 1);
-    [self.view addSubview:self.viewsLabel];
+    [self.page addSubview:self.viewsLabel];
 
     self.progressTrack = [[UIView alloc] initWithFrame:CGRectZero];
     self.progressTrack.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
-    [self.view addSubview:self.progressTrack];
+    [self.page addSubview:self.progressTrack];
     self.progressBar = [[UIView alloc] initWithFrame:CGRectZero];
     self.progressBar.backgroundColor = [t liveColor];
     [self.progressTrack addSubview:self.progressBar];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
     self.spinner.hidesWhenStopped = YES;
-    [self.view addSubview:self.spinner];
+    [self.page addSubview:self.spinner];
 
     self.pausedBadge = [[UIImageView alloc] initWithImage:[t playIcon]];
     self.pausedBadge.hidden = YES;
     self.pausedBadge.alpha = 0.85;
-    [self.view addSubview:self.pausedBadge];
+    [self.page addSubview:self.pausedBadge];
 
     self.messageLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.messageLabel.backgroundColor = [UIColor clearColor];
@@ -165,7 +187,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.messageLabel.textAlignment = UITextAlignmentCenter;
     self.messageLabel.numberOfLines = 0;
     self.messageLabel.hidden = YES;
-    [self.view addSubview:self.messageLabel];
+    [self.page addSubview:self.messageLabel];
 
     self.speedBadge = [[UILabel alloc] initWithFrame:CGRectZero];
     self.speedBadge.backgroundColor = [UIColor colorWithWhite:0 alpha:0.65];
@@ -176,7 +198,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.speedBadge.layer.cornerRadius = 8;
     self.speedBadge.clipsToBounds = YES;
     self.speedBadge.hidden = YES;
-    [self.view addSubview:self.speedBadge];
+    [self.page addSubview:self.speedBadge];
 
     self.singleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
     self.twoFingerTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(twoFingerTapped)];
@@ -189,14 +211,11 @@ static void *TBShortStatusContext = &TBShortStatusContext;
         gesture.delegate = self;
         [self.view addGestureRecognizer:gesture];
     }
-    UISwipeGestureRecognizer *up = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipedUp)];
-    up.direction = UISwipeGestureRecognizerDirectionUp;
-    up.delegate = self;
-    [self.view addGestureRecognizer:up];
-    UISwipeGestureRecognizer *down = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipedDown)];
-    down.direction = UISwipeGestureRecognizerDirectionDown;
-    down.delegate = self;
-    [self.view addGestureRecognizer:down];
+    self.pagePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pagePanned:)];
+    self.pagePan.maximumNumberOfTouches = 1;
+    self.pagePan.delegate = self;
+    [self.view addGestureRecognizer:self.pagePan];
+    [self.singleTap requireGestureRecognizerToFail:self.pagePan];
 
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:NULL];
     [[AVAudioSession sharedInstance] setActive:YES error:NULL];
@@ -222,6 +241,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 {
     [super viewWillDisappear:animated];
     self.visible = NO;
+    [self resetPageTransition];
     [self cancelTap];
     [self endFastHold];
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationFade];
@@ -247,22 +267,32 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     CGRect b = self.view.bounds;
     // the notch and the home indicator (iOS 11+), else zero: the text and the buttons keep clear of them
     UIEdgeInsets safe = TBSafeAreaInsets(self.view);
-    CGFloat bottom = b.size.height - safe.bottom;
-    // on the wide iPad screen the picture stays a phone-shaped column in the middle
-    CGFloat w = MIN(b.size.width, floor(b.size.height * 9.0 / 16.0) + 40);
-    CGFloat x = floor((b.size.width - w) / 2);
-    self.shade.frame = CGRectMake(x, b.size.height - 180 - safe.bottom, w, 180 + safe.bottom);
-    self.closeButton.frame = CGRectMake(x + 6, safe.top + 10, 44, 44);
-    self.counterLabel.frame = CGRectMake(x + w - 110, safe.top + 22, 100, 20);
-    self.viewsLabel.frame = CGRectMake(x + 12, bottom - 28, w - 24, 16);
-    self.channelButton.frame = CGRectMake(x + 12, bottom - 50, w - 24, 20);
-    CGSize ts = [self.titleLabel.text sizeWithFont:self.titleLabel.font constrainedToSize:CGSizeMake(w - 24, 60) lineBreakMode:UILineBreakModeWordWrap];
-    self.titleLabel.frame = CGRectMake(x + 12, bottom - 56 - ts.height, w - 24, ts.height);
+    if (!CGSizeEqualToSize(self.page.bounds.size, b.size) && self.pageTransition) [self resetPageTransition];
+    self.page.bounds = b;
+    if (!self.pageTransition && self.pagePan.state != UIGestureRecognizerStateChanged)
+        self.page.center = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    CGFloat aspect = self.videoAspect > 0 ? self.videoAspect : 9.0 / 16.0;
+    CGFloat w = MIN(b.size.width, floor(b.size.height * aspect));
+    CGFloat h = MIN(b.size.height, w / aspect);
+    CGFloat x = floor((b.size.width - w) / 2), y = floor((b.size.height - h) / 2);
+    CGRect picture = CGRectMake(x, y, w, h);
+    self.poster.frame = picture;
+    self.videoView.frame = picture;
+    CGFloat bottom = MIN(CGRectGetMaxY(picture), b.size.height - safe.bottom);
+    CGFloat top = MAX(y, safe.top);
+    CGFloat shadeHeight = MIN(180, h);
+    self.shade.frame = CGRectMake(x, bottom - shadeHeight, w, shadeHeight);
+    self.closeButton.frame = CGRectMake(MAX(x, safe.left) + 6, top + 10, 44, 44);
+    self.counterLabel.frame = CGRectMake(MAX(x, x + w - 110), top + 22, MIN(w, 100), 20);
+    self.viewsLabel.frame = CGRectMake(x + 12, bottom - 28, MAX(0, w - 24), 16);
+    self.channelButton.frame = CGRectMake(x + 12, bottom - 50, MAX(0, w - 24), 20);
+    CGSize ts = [self.titleLabel.text sizeWithFont:self.titleLabel.font constrainedToSize:CGSizeMake(MAX(1, w - 24), 60) lineBreakMode:UILineBreakModeWordWrap];
+    self.titleLabel.frame = CGRectMake(x + 12, bottom - 56 - ts.height, MAX(0, w - 24), ts.height);
     self.progressTrack.frame = CGRectMake(x, bottom - 3, w, 3);
-    self.spinner.center = CGPointMake(b.size.width / 2, b.size.height / 2);
-    self.pausedBadge.frame = CGRectMake(floor(b.size.width / 2 - 30), floor(b.size.height / 2 - 30), 60, 60);
-    self.speedBadge.frame = CGRectMake(floor(b.size.width / 2 - 36), safe.top + 18, 72, 30);
-    self.messageLabel.frame = CGRectMake(x + 20, b.size.height / 2 - 40, w - 40, 80);
+    self.spinner.center = CGPointMake(CGRectGetMidX(picture), CGRectGetMidY(picture));
+    self.pausedBadge.frame = CGRectMake(CGRectGetMidX(picture) - 30, CGRectGetMidY(picture) - 30, 60, 60);
+    self.speedBadge.frame = CGRectMake(CGRectGetMidX(picture) - 36, top + 18, 72, 30);
+    self.messageLabel.frame = CGRectMake(x + 20, CGRectGetMidY(picture) - 40, MAX(0, w - 40), 80);
 }
 
 #pragma mark - Showing
@@ -287,7 +317,10 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     NSUInteger generation = self.loadGeneration;
     [self.loadTask cancel]; self.loadTask = nil;
     [self detachItem];
+    [self.player replaceCurrentItemWithPlayerItem:nil];
+    self.videoView.hidden = YES;
     self.currentSource = nil;
+    self.videoAspect = 9.0 / 16.0;
     self.recoveryAttempts = 0;
     self.failedSelections = [NSMutableSet set];
     self.recoverySeek = -1;
@@ -303,7 +336,8 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     // the poster while the video loads (the upright picture; not every short has one)
     NSString *posterURL = [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/oar2.jpg", video.videoId];
     NSString *fallbackURL = video.thumbnailURL.length ? video.thumbnailURL : [video thumbnailURLForWidth:640];
-    self.poster.image = nil;
+    self.poster.image = self.transitionPoster;
+    self.transitionPoster = nil;
     __weak TBShortsViewController *weakSelf = self;
     [[TBImageLoader shared] loadImage:posterURL maxPixels:720 completion:^(UIImage *image) {
         TBShortsViewController *s = weakSelf;
@@ -329,7 +363,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
         NSString *title = nil;
         NSURL *url = [TBPlayback playerURLForSource:source quality:@"720" chosen:NULL title:&title];
         if (!url) { [s showMessage:L(@"This short cannot be played.")]; return; }
-        TBLog(@"Short %@: %@ (%@)", video.videoId, title, source.isRemuxed ? @"DASH remux" : (source.hasHLS ? @"HLS" : @"MP4"));
+        TBPlaybackLog(@"Short %@: %@ (%@)", video.videoId, title, source.isRemuxed ? @"DASH remux" : (source.hasHLS ? @"HLS" : @"MP4"));
         [s loadItemWithURL:url];
         [s preloadNext];
     };
@@ -353,6 +387,10 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 {
     if (self.index + 1 >= self.videos.count) return;
     TBVideo *next = self.videos[self.index + 1];
+    if (!self.pageTransition && self.pagePan.state == UIGestureRecognizerStatePossible) {
+        [self prepareAdjacent:(NSInteger)self.index + 1];
+        self.adjacentPoster.frame = CGRectOffset(self.view.bounds, 0, self.view.bounds.size.height);
+    }
     if ([self.nextSourceId isEqualToString:next.videoId]) return;
     [self.preloadTask cancel];
     self.nextSource = nil;
@@ -385,7 +423,9 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 - (void)loadItemWithURL:(NSURL *)url
 {
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+    self.videoView.hidden = YES;
     self.item = item;
+    [item addObserver:self forKeyPath:@"presentationSize" options:0 context:TBShortSizeContext];
     [item addObserver:self forKeyPath:@"status" options:0 context:TBShortStatusContext];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(itemEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(itemFailed:) name:AVPlayerItemFailedToPlayToEndTimeNotification object:item];
@@ -417,6 +457,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.twoFingerTap.enabled = [TBSettings twoFingerTapGesture];
     self.hold.enabled = [TBSettings holdSpeedGesture];
     if (!self.item) return;
+    [self.item removeObserver:self forKeyPath:@"presentationSize" context:TBShortSizeContext];
     @try { [self.item removeObserver:self forKeyPath:@"status" context:TBShortStatusContext]; } @catch (NSException *e) {}
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemDidPlayToEndTimeNotification object:self.item];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:AVPlayerItemFailedToPlayToEndTimeNotification object:self.item];
@@ -427,6 +468,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 - (void)teardown
 {
     self.visible = NO;
+    [self resetPageTransition];
     self.loadGeneration++;
     [self.loadTask cancel]; self.loadTask = nil;
     [self.preloadTask cancel]; self.preloadTask = nil;
@@ -442,7 +484,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     if (!self.item || self.loadTask) return;
     TBVideo *video = [self current];
     NSError *error = self.item.error;
-    TBLog(@"Short failed: %@ %ld; proxy %@", error.domain, (long)error.code, [[TBMediaProxy shared] statsDescription]);
+    TBPlaybackLog(@"Short failed: %@ %ld; proxy %@", error.domain, (long)error.code, [[TBMediaProxy shared] statsDescription]);
     if (!video || self.recoveryAttempts >= 2) { [self showMessage:L(@"This short cannot be played.")]; return; }
     self.recoveryAttempts++;
     if (self.currentSource.selectionKey.length) [self.failedSelections addObject:self.currentSource.selectionKey];
@@ -470,11 +512,18 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
-    if (context != TBShortStatusContext) { [super observeValueForKeyPath:keyPath ofObject:object change:change context:context]; return; }
+    if (context != TBShortStatusContext && context != TBShortSizeContext) { [super observeValueForKeyPath:keyPath ofObject:object change:change context:context]; return; }
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self observeValueForKeyPath:keyPath ofObject:object change:change context:context]; }); return; }
     if (object != self.item) return;
+    CGSize size = self.item.presentationSize;
+    if (isfinite(size.width) && isfinite(size.height) && size.width > 0 && size.height > 0) {
+        self.videoAspect = size.width / size.height;
+        [self.view setNeedsLayout];
+    }
+    if (context == TBShortSizeContext) return;
     if (self.item.status == AVPlayerItemStatusReadyToPlay) {
         [self.spinner stopAnimating];
+        self.videoView.hidden = NO;
         self.poster.image = nil;
         if (self.recoverySeek >= 0) {
             [self.player seekToTime:CMTimeMakeWithSeconds(self.recoverySeek, 600)];
@@ -482,7 +531,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
         }
         [self applyPlaybackIntent];
     } else if (self.item.status == AVPlayerItemStatusFailed) {
-        TBLog(@"Short failed: %@", self.item.error);
+        TBPlaybackLog(@"Short failed: %@", self.item.error);
         [self handleShortFailure];
     }
 }
@@ -616,18 +665,105 @@ static void *TBShortStatusContext = &TBShortStatusContext;
     self.pausedBadge.hidden = !self.paused;
 }
 
-- (void)swipedUp
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer
 {
-    if (self.index + 1 >= self.videos.count) return;
-    self.index++;
-    [self showCurrent];
+    if (recognizer != self.pagePan) return !self.pageTransition;
+    CGPoint velocity = [self.pagePan velocityInView:self.view];
+    return !self.pageTransition && fabs(velocity.y) > fabs(velocity.x);
 }
 
-- (void)swipedDown
+- (void)resetPageTransition
 {
-    if (self.index == 0) return;
-    self.index--;
-    [self showCurrent];
+    self.transitionGeneration++;
+    self.pageTransition = NO;
+    [[TBImageLoader shared] cancelToken:self.adjacentToken];
+    self.adjacentToken = nil;
+    self.adjacentIndex = -1;
+    self.adjacentPoster.image = nil;
+    self.adjacentPoster.hidden = YES;
+    [self.page.layer removeAllAnimations];
+    [self.adjacentPoster.layer removeAllAnimations];
+    self.page.transform = CGAffineTransformIdentity;
+    if (self.isViewLoaded) [self.view setNeedsLayout];
+}
+
+- (void)prepareAdjacent:(NSInteger)index
+{
+    if (self.adjacentIndex == index) return;
+    [[TBImageLoader shared] cancelToken:self.adjacentToken];
+    self.adjacentToken = nil;
+    self.adjacentIndex = index;
+    self.adjacentPoster.image = nil;
+    self.adjacentPoster.hidden = index < 0 || index >= (NSInteger)self.videos.count;
+    if (self.adjacentPoster.hidden) return;
+    TBVideo *video = self.videos[(NSUInteger)index];
+    NSUInteger generation = self.transitionGeneration;
+    __weak TBShortsViewController *weakSelf = self;
+    self.adjacentToken = [[TBImageLoader shared] loadImage:[video thumbnailURLForWidth:320] maxPixels:320 completion:^(UIImage *image) {
+        TBShortsViewController *s = weakSelf;
+        if (s && s.transitionGeneration == generation && s.adjacentIndex == index) s.adjacentPoster.image = image;
+    }];
+}
+
+- (void)positionPage:(CGFloat)offset
+{
+    CGFloat height = self.view.bounds.size.height;
+    NSInteger direction = offset < 0 ? 1 : -1;
+    NSInteger next = (NSInteger)self.index + direction;
+    [self prepareAdjacent:next];
+    if (self.adjacentPoster.hidden) offset *= 0.2;
+    self.page.transform = CGAffineTransformMakeTranslation(0, offset);
+    self.adjacentPoster.frame = CGRectOffset(self.view.bounds, 0, direction * height + offset);
+}
+
+- (void)finishPage:(BOOL)commit direction:(NSInteger)direction
+{
+    if (self.pageTransition) return;
+    NSInteger next = (NSInteger)self.index + direction;
+    commit = commit && next >= 0 && next < (NSInteger)self.videos.count;
+    self.pageTransition = YES;
+    NSUInteger generation = self.transitionGeneration;
+    CGFloat target = commit ? -direction * self.view.bounds.size.height : 0;
+    [UIView animateWithDuration:0.23 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.page.transform = CGAffineTransformMakeTranslation(0, target);
+        self.adjacentPoster.frame = CGRectOffset(self.view.bounds, 0, direction * self.view.bounds.size.height + target);
+    } completion:^(BOOL finished) {
+        if (generation != self.transitionGeneration) return;
+        if (commit && finished && self.visible && !self.inBackground) {
+            self.transitionPoster = self.adjacentPoster.image;
+            self.index = (NSUInteger)next;
+            [self resetPageTransition];
+            [self showCurrent];
+        } else {
+            [self resetPageTransition];
+        }
+    }];
+}
+
+- (void)pagePanned:(UIPanGestureRecognizer *)pan
+{
+    if (!self.visible || self.inBackground) return;
+    CGFloat offset = [pan translationInView:self.view].y;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        [self cancelTap];
+        [self endFastHold];
+    }
+    if (pan.state == UIGestureRecognizerStateChanged) [self positionPage:offset];
+    else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        CGFloat velocity = [pan velocityInView:self.view].y;
+        NSInteger direction = offset < 0 ? 1 : -1;
+        BOOL commit = pan.state == UIGestureRecognizerStateEnded &&
+            (fabs(offset) > self.view.bounds.size.height * 0.23 || (fabs(offset) > 16 && velocity * offset > 0 && fabs(velocity) > 500));
+        [self finishPage:commit direction:direction];
+    }
+}
+
+- (void)swipedUp
+{
+    if (self.pageTransition || !self.visible || self.inBackground || self.pagePan.state == UIGestureRecognizerStateChanged || self.index + 1 >= self.videos.count) return;
+    [self prepareAdjacent:(NSInteger)self.index + 1];
+    self.adjacentPoster.frame = CGRectOffset(self.view.bounds, 0, self.view.bounds.size.height);
+    [self finishPage:YES direction:1];
 }
 
 - (void)closeTapped
@@ -647,6 +783,7 @@ static void *TBShortStatusContext = &TBShortStatusContext;
 - (void)didEnterBackground
 {
     self.inBackground = YES;
+    [self resetPageTransition];
     [self cancelTap];
     [self endFastHold];
     [self.player pause];

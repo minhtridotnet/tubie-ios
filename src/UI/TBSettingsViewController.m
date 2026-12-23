@@ -1,4 +1,5 @@
 #import "TBSettingsViewController.h"
+#import "TBDiagnosticsViewController.h"
 #import "TBChoiceViewController.h"
 #import "TBExternalOpen.h"
 #import "TBGoogleLoginViewController.h"
@@ -170,15 +171,15 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 {
     switch ((TBSettingsSection)section) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn] ? 2 : 3;   // (signed out: sign in, client id, client secret)
-        case TBSectionPlayback: return 6;
+        case TBSectionPlayback: return TBIsPad() ? 7 : 6;
         case TBSectionGestures: return 6;
         case TBSectionSponsorBlock: return 2;
         case TBSectionCaptions: return 2;
-        case TBSectionContent: return 3;
+        case TBSectionContent: return 4;
         case TBSectionPrivacy: return 3;
         case TBSectionAppearance: return 1;
-        case TBSectionAdvanced: return 3;
-        case TBSectionAbout: return 5;
+        case TBSectionAdvanced: return 4;
+        case TBSectionAbout: return 6;
         default: return 0;
     }
 }
@@ -284,9 +285,13 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.textLabel.text = L(@"MP4 only (360p)");
                 cell.accessoryView = [self switchOn:[TBSettings progressiveOnly] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            } else {
+            } else if (row == 5) {
                 cell.textLabel.text = L(@"Centered playback controls");
                 cell.accessoryView = [self switchOn:[TBSettings centeredControls] tag:tag];
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            } else {
+                cell.textLabel.text = L(@"Cinema mode");
+                cell.accessoryView = [self switchOn:[TBSettings cinemaMode] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
             break;
@@ -336,9 +341,12 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             } else if (row == 1) {
                 cell.textLabel.text = L(@"Region");
                 cell.detailTextLabel.text = [TBSettingsViewController nameForCode:[TBSettings contentRegion] in:[TBSettingsViewController regions]];
-            } else {
+            } else if (row == 2) {
                 cell.textLabel.text = L(@"Comment GIFs");
                 cell.detailTextLabel.text = @[L(@"Off"), L(@"Static"), L(@"On")][[TBSettings commentGIFMode]];
+            } else {
+                cell.textLabel.text = L(@"Thumbnail quality");
+                cell.detailTextLabel.text = @[L(@"Low"), L(@"Medium"), L(@"High")][[TBSettings thumbnailQuality]];
             }
             [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             break;
@@ -369,7 +377,10 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             break;
         }
         case TBSectionAdvanced:
-            if (row == 0) {
+            if (row == 3) {
+                cell.textLabel.text = L(@"Diagnostics");
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
+            } else if (row == 0) {
                 cell.textLabel.text = L(@"Verify certificates");
                 cell.accessoryView = [self switchOn:[TBSettings verifyTLS] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -387,7 +398,12 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             else if (row == 1) { cell.textLabel.text = L(@"Author"); cell.detailTextLabel.text = @"Samcejko"; }
             else if (row == 2) { cell.textLabel.text = L(@"Maintainer"); cell.detailTextLabel.text = @"minhtridotnet"; }
             else if (row == 3) { cell.textLabel.text = L(@"Root certificates"); cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld", (long)[TBTLSSocket caCertificateCount]]; }
-            else { cell.textLabel.text = L(@"Device"); cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · iOS %@", [TBUtils deviceModel], [UIDevice currentDevice].systemVersion]; }
+            else if (row == 4) { cell.textLabel.text = L(@"Device"); cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · iOS %@", [TBUtils deviceModel], [UIDevice currentDevice].systemVersion]; }
+            else {
+                cell.textLabel.text = L(@"Open Source Licenses");
+                cell.selectionStyle = UITableViewCellSelectionStyleBlue;
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
+            }
             break;
         default: break;
     }
@@ -466,6 +482,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     else if (sec == TBSectionPlayback && row == 3) [TBSettings setKeepScreenOn:sw.on];
     else if (sec == TBSectionPlayback && row == 4) [TBSettings setProgressiveOnly:sw.on];
     else if (sec == TBSectionPlayback && row == 5) [TBSettings setCenteredControls:sw.on];
+    else if (sec == TBSectionPlayback && row == 6) [TBSettings setCinemaMode:sw.on];
     else if (sec == TBSectionGestures && row == 0) [TBSettings setVolumeBrightnessGesture:sw.on];
     else if (sec == TBSectionGestures && row == 1) [TBSettings setTwoFingerTapGesture:sw.on];
     else if (sec == TBSectionGestures && row == 2) [TBSettings setSkipGesture:sw.on];
@@ -559,6 +576,12 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                         selected:[NSString stringWithFormat:@"%ld", (long)[TBSettings commentGIFMode]] completion:^(NSString *key) {
             [TBSettings setCommentGIFMode:(TBCommentGIFMode)[key integerValue]];
         }];
+    } else if (sec == TBSectionContent && row == 3) {
+        [self pushChoiceWithTitle:L(@"Thumbnail quality") keys:@[@"0", @"1", @"2"] titles:@[L(@"Low"), L(@"Medium"), L(@"High")]
+                        selected:[NSString stringWithFormat:@"%ld", (long)[TBSettings thumbnailQuality]] completion:^(NSString *key) {
+            [TBSettings setThumbnailQuality:[key integerValue]];
+            [[TBImageLoader shared] clearMemory];
+        }];
     } else if (sec == TBSectionContent) {
         NSArray *list = row == 0 ? [TBSettingsViewController languages] : [TBSettingsViewController regions];
         NSMutableArray *keys = [NSMutableArray array], *titles = [NSMutableArray array];
@@ -582,6 +605,10 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         [tableView reloadData];
     } else if (sec == TBSectionAdvanced && row == 2) {
         [self runConnectionTest];
+    } else if (sec == TBSectionAdvanced && row == 3) {
+        [self.navigationController pushViewController:[[TBDiagnosticsViewController alloc] init] animated:YES];
+    } else if (sec == TBSectionAbout && row == 5) {
+        [self.navigationController pushViewController:[[TBLicensesViewController alloc] init] animated:YES];
     }
 }
 

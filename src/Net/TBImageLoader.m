@@ -2,6 +2,7 @@
 #import "TBWebPPreview.h"
 #import "TBHTTP.h"
 #import "TBUtils.h"
+#import "TBSettings.h"
 #import "TBCommon.h"
 #import <ImageIO/ImageIO.h>
 #include <string.h>
@@ -301,6 +302,24 @@ static UIImage *TBDecodeAnimatedPreview(NSData *data, BOOL smallDevice, NSUInteg
 @property (nonatomic, copy) NSString *directory;
 @end
 
+// Avatar URLs use an explicit sNN size option. Reuse the known host and existing crop flags.
+static NSString *TBAvatarURLAtSize(NSString *url, NSInteger size)
+{
+    NSURL *parsed = [NSURL URLWithString:url];
+    NSString *host = [parsed.host lowercaseString];
+    if (parsed.query.length || (![host hasSuffix:@".ggpht.com"] && ![host hasSuffix:@".googleusercontent.com"])) return url;
+    NSRange options = [url rangeOfString:@"=" options:NSBackwardsSearch];
+    if (options.location == NSNotFound || options.location <= [url rangeOfString:@"/" options:NSBackwardsSearch].location) return url;
+    NSString *suffix = [url substringFromIndex:options.location + 1];
+    if (![suffix hasPrefix:@"s"]) return url;
+    NSScanner *scanner = [NSScanner scannerWithString:[suffix substringFromIndex:1]];
+    NSInteger original = 0;
+    if (![scanner scanInteger:&original] || original <= size || original <= 0) return url;
+    NSString *tail = [[suffix substringFromIndex:1] substringFromIndex:scanner.scanLocation];
+    if (tail.length && ![tail hasPrefix:@"-"]) return url;
+    return [NSString stringWithFormat:@"%@s%ld%@", [url substringToIndex:options.location + 1], (long)size, tail];
+}
+
 @implementation TBImageLoader
 
 + (instancetype)shared
@@ -368,14 +387,16 @@ static UIImage *TBDecodeAnimatedPreview(NSData *data, BOOL smallDevice, NSUInteg
     return YES;
 }
 
-- (NSString *)cacheKeyForURL:(NSString *)url stillPreview:(BOOL)stillPreview animatedPreview:(BOOL)animatedPreview
+- (NSString *)cacheKeyForURL:(NSString *)url maxPixels:(CGFloat)maxPixels stillPreview:(BOOL)stillPreview animatedPreview:(BOOL)animatedPreview
 {
-    return animatedPreview ? [@"animated-preview:" stringByAppendingString:url] : (stillPreview ? [@"preview:" stringByAppendingString:url] : url);
+    if (animatedPreview) return [@"animated-preview:" stringByAppendingString:url];
+    if (stillPreview) return [@"preview:" stringByAppendingString:url];
+    return maxPixels > 0 ? [NSString stringWithFormat:@"%.0f:%@", maxPixels, url] : url;
 }
 
 - (TBImageJob *)jobForURL:(NSString *)url maxPixels:(CGFloat)maxPixels stillPreview:(BOOL)stillPreview animatedPreview:(BOOL)animatedPreview
 {
-    NSString *key = [self cacheKeyForURL:url stillPreview:stillPreview animatedPreview:animatedPreview];
+    NSString *key = [self cacheKeyForURL:url maxPixels:maxPixels stillPreview:stillPreview animatedPreview:animatedPreview];
     TBImageJob *job = self.jobs[key];
     if (!job) {
         job = [[TBImageJob alloc] init];
@@ -409,6 +430,12 @@ static UIImage *TBDecodeAnimatedPreview(NSData *data, BOOL smallDevice, NSUInteg
 
 - (id)loadImage:(NSString *)url maxPixels:(CGFloat)maxPixels completion:(void (^)(UIImage *))completion
 {
+    NSInteger quality = [TBSettings thumbnailQuality];
+    if (quality < 2 && maxPixels > 0) {
+        CGFloat cap = maxPixels <= 200 ? (quality == 0 ? 80 : 128) : (quality == 0 ? 320 : 480);
+        maxPixels = MIN(maxPixels, cap);
+        if (url.length && cap <= 128) url = TBAvatarURLAtSize(url, (NSInteger)maxPixels);
+    }
     return [self loadImage:url maxPixels:maxPixels stillPreview:NO animatedPreview:NO completion:completion];
 }
 
@@ -428,7 +455,7 @@ static UIImage *TBDecodeAnimatedPreview(NSData *data, BOOL smallDevice, NSUInteg
         if (completion) completion(nil);
         return nil;
     }
-    NSString *key = [self cacheKeyForURL:url stillPreview:stillPreview animatedPreview:animatedPreview];
+    NSString *key = [self cacheKeyForURL:url maxPixels:maxPixels stillPreview:stillPreview animatedPreview:animatedPreview];
     UIImage *image = [self.memory objectForKey:key];
     if (image || [self hasFailed:key]) {
         if (completion) completion(image);
@@ -472,7 +499,7 @@ static UIImage *TBDecodeAnimatedPreview(NSData *data, BOOL smallDevice, NSUInteg
 
 - (void)startJob:(TBImageJob *)job
 {
-    NSString *path = [self pathForURL:job.cacheKey];
+    NSString *path = [self pathForURL:job.stillPreview ? job.cacheKey : job.url];
     CGFloat maxPixels = job.maxPixels;
     BOOL animate = self.animationAllowed;
     NSUInteger budget = [self animationBudget];
@@ -660,16 +687,6 @@ static UIImage *TBDecodeAnimatedPreview(NSData *data, BOOL smallDevice, NSUInteg
     self.imageURL = url;
     if (!url.length) {
         self.image = placeholder;
-        return;
-    }
-    UIImage *cached = [loader cachedImageForURL:url];
-    if (cached) {
-        self.image = cached;
-        return;
-    }
-    if ([loader hasFailed:url] && fallback.length) {
-        // (known not to be there: straight to the second one)
-        [self setImageURL:fallback fallback:nil placeholder:placeholder];
         return;
     }
     self.image = placeholder;

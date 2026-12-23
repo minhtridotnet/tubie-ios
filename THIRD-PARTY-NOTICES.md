@@ -34,7 +34,8 @@ licenses. Upstream copyright notices are retained.
 - License: [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
 - Location: `Resources/cacert.pem`, downloaded from
   <https://curl.se/ca/cacert.pem> at build time. The original certificate and
-  conversion notices are retained in the file. The upstream source and dated
+  conversion notices are retained in the file. The full MPL-2.0 text is included
+  in the app license directory. The upstream source and dated
   versions of the bundle are available from the CA Extract page.
 
 ## System frameworks and libraries
@@ -45,7 +46,7 @@ uses the [zlib license](https://zlib.net/zlib_license.html).
 
 ## libwebp
 
-- Purpose: decode bounded first-frame WebP comment previews on older iOS releases.
+- Purpose: decode bounded static and animated WebP comment previews on older iOS releases.
 - Version: 1.6.0, decoder and demuxer portions.
 - Source: [libwebp](https://github.com/webmproject/libwebp/tree/v1.6.0).
 - License: [BSD 3-Clause](https://github.com/webmproject/libwebp/blob/v1.6.0/COPYING), copyright Google Inc. and contributors, with the upstream patent grant in `PATENTS`.

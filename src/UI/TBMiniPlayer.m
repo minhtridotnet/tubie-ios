@@ -544,7 +544,21 @@
         dispatch_async(dispatch_get_main_queue(), ^{ [self itemEnded:note]; });
         return;
     }
-    if (note.object != self.session.player.currentItem || self.session.ended) return;
+    if (note.object != self.session.player.currentItem || self.session.ended || self.session.loopingSeek) return;
+    if (self.session.loopVideo) {
+        TBPlaybackSession *session = self.session;
+        session.loopingSeek = YES;
+        session.position = 0;
+        [TBSettings setResumePosition:0 forVideo:session.video.videoId];
+        [[TBLibrary shared] updatePosition:0 forVideo:session.video.videoId];
+        [session.player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
+            TBMain(^{
+                session.loopingSeek = NO;
+                if (self.session == session && session.wantsToPlay) [session play];
+            });
+        }];
+        return;
+    }
     NSString *videoId = self.session.video.videoId;
     if (videoId.length) {
         [TBSettings setResumePosition:0 forVideo:videoId];

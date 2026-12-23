@@ -1,3 +1,4 @@
+#import "TBSettings.h"
 #import "TBModels.h"
 #import "TBUtils.h"
 #import "TBCommon.h"
@@ -178,10 +179,16 @@ NSString *TBThumbnailURL(id node)
         return nil;
     }
     NSDictionary *best = nil;
+    NSInteger largest = 0;
+    for (id item in list) largest = MAX(largest, TBInt(TBDict(item)[@"width"]));
+    NSInteger quality = [TBSettings thumbnailQuality];
+    NSInteger target = quality == 2 ? NSIntegerMax : (largest <= 256 ? (quality == 0 ? 88 : 128) : (quality == 0 ? 320 : 480));
     for (id item in list) {
         NSDictionary *t = TBDict(item);
         if (!TBStr(t[@"url"]).length) continue;
-        if (!best || TBInt(t[@"width"]) > TBInt(best[@"width"])) best = t;
+        NSInteger width = TBInt(t[@"width"]), old = TBInt(best[@"width"]);
+        if (!best || (width > 0 && (old <= 0 || (width <= target && (old > target || width > old)) ||
+            (width > target && old > target && width < old)))) best = t;
     }
     return TBImageURL(TBStr(best[@"url"]));
 }
@@ -233,6 +240,8 @@ long long TBNumberFromText(NSString *text)
 - (NSString *)thumbnailURLForWidth:(NSInteger)width
 {
     if (!self.videoId.length) return self.thumbnailURL;
+    if ([TBSettings thumbnailQuality] == 0) width = MIN(width, 320);
+    else if ([TBSettings thumbnailQuality] == 1) width = MIN(width, 480);
     NSString *name = width <= 320 ? @"mqdefault" : (width <= 480 ? @"hqdefault" : (width <= 640 ? @"sddefault" : @"hq720"));
     return [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/%@.jpg", self.videoId, name];
 }

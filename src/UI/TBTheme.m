@@ -530,6 +530,52 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
     }];
 }
 
+- (UIImage *)videoActionIcon:(NSUInteger)action color:(UIColor *)color
+{
+    return TBDrawImage(CGSizeMake(24, 24), ^(CGContextRef ctx) {
+        [color setStroke];
+        [color setFill];
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        p.lineWidth = 1.8;
+        p.lineCapStyle = kCGLineCapRound;
+        p.lineJoinStyle = kCGLineJoinRound;
+        if (action < 2) {
+            if (action == 1) {
+                CGContextTranslateCTM(ctx, 24, 24);
+                CGContextRotateCTM(ctx, M_PI);
+            }
+            [p moveToPoint:CGPointMake(7, 10)];
+            [p addLineToPoint:CGPointMake(12, 3)];
+            [p addQuadCurveToPoint:CGPointMake(15, 6) controlPoint:CGPointMake(16, 2)];
+            [p addLineToPoint:CGPointMake(14, 9)];
+            [p addLineToPoint:CGPointMake(20, 9)];
+            [p addQuadCurveToPoint:CGPointMake(22, 12) controlPoint:CGPointMake(23, 9)];
+            [p addLineToPoint:CGPointMake(19, 20)];
+            [p addLineToPoint:CGPointMake(7, 20)];
+            [p closePath];
+            [p stroke];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(2, 10, 4, 10) cornerRadius:1] fill];
+        } else if (action == 2) {
+            p = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(3, 3, 18, 18)];
+            p.lineWidth = 1.8;
+            [p moveToPoint:CGPointMake(12, 6)];
+            [p addLineToPoint:CGPointMake(12, 12)];
+            [p addLineToPoint:CGPointMake(16, 15)];
+            [p stroke];
+        } else {
+            [p moveToPoint:CGPointMake(3, 20)];
+            [p addQuadCurveToPoint:CGPointMake(14, 8) controlPoint:CGPointMake(3, 9)];
+            [p addLineToPoint:CGPointMake(14, 3)];
+            [p addLineToPoint:CGPointMake(22, 11)];
+            [p addLineToPoint:CGPointMake(14, 19)];
+            [p addLineToPoint:CGPointMake(14, 14)];
+            [p addQuadCurveToPoint:CGPointMake(3, 20) controlPoint:CGPointMake(8, 14)];
+            [p closePath];
+            [p stroke];
+        }
+    });
+}
+
 - (UIImage *)gearIconWhite
 {
     return [self cachedImage:@"gear-white" builder:^UIImage *{

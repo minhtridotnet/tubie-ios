@@ -18,6 +18,8 @@
 @property (nonatomic) double pendingSeek;
 @property (nonatomic) BOOL wantsToPlay;
 @property (nonatomic) BOOL ended;
+@property (nonatomic) BOOL loopVideo;
+@property (nonatomic) BOOL loopingSeek;
 @property (nonatomic) NSUInteger proxyGeneration;
 @property (nonatomic) float playbackRate;   // the speed this item plays at (0 = normal)
 @property (nonatomic) float chosenRate;
