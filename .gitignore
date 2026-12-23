@@ -26,3 +26,4 @@ tools/local.json
 *.ipa
 *.deb
 *.log
+Resources/BuildRevision.txt

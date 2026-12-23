@@ -33,6 +33,7 @@ endif
 
 before-all::
 	python3 "$(THEOS_PROJECT_DIR)/tools/generate_licenses.py"
+	python3 "$(THEOS_PROJECT_DIR)/tools/generate_revision.py"
 
 APPLICATION_NAME := Tubie
 

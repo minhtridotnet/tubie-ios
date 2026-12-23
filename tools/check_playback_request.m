@@ -1,3 +1,4 @@
+#import "TBWatchQueue.h"
 #import "TBPlaybackLog.h"
 #import <Foundation/Foundation.h>
 #import "TBPlaybackRequest.h"
@@ -53,6 +54,21 @@ static void Reset(void)
     synchronousFirstPlayer = NO;
 }
 
+@implementation TBVideo
+@end
+@implementation TBPlaylist
+@end
+
+static NSArray *fixturePlaylistPage;
+static NSString *fixturePlaylistNext;
+
+static TBVideo *QueueVideo(NSString *videoId)
+{
+    TBVideo *video = [[TBVideo alloc] init];
+    video.videoId = videoId;
+    return video;
+}
+
 @implementation TBInnertube
 + (TBHTTPTask *)player:(NSString *)videoId client:(TBClient)client completion:(void (^)(TBPlayerInfo *, NSError *))completion
 {
@@ -66,6 +82,14 @@ static void Reset(void)
     }
     return TBFixtureEnqueue(label, ^{ completion(info, nil); });
 }
++ (TBHTTPTask *)playlistPage:(TBPlaylist *)playlist continuation:(NSString *)continuation
+              completion:(void (^)(TBPlaylist *, NSArray *, NSString *, NSError *))completion
+{
+    NSArray *items = fixturePlaylistPage;
+    NSString *next = fixturePlaylistNext;
+    return TBFixtureEnqueue(@"playlist", ^{ completion(playlist, items, next, nil); });
+}
+
 @end
 
 @implementation TBHTTP
@@ -387,6 +411,33 @@ int main(void)
         }];
         while (pending.count) Deliver();
         NSCAssert(completions == 1 && !outer.cancelBlock, @"Unavailable original MP4 releases the lookup");
+        Reset();
+        TBVideo *first = QueueVideo(@"first");
+        TBVideo *second = QueueVideo(@"second");
+        TBVideo *third = QueueVideo(@"third");
+        TBPlaylist *playlist = [[TBPlaylist alloc] init];
+        playlist.playlistId = @"PLfixture";
+        TBWatchQueue *queue = [[TBWatchQueue alloc] initWithPlaylist:playlist items:@[first, second, first] currentVideo:first index:2 continuation:@"page2"];
+        NSCAssert(queue.index == 2 && queue.items.count == 3 && ![queue nextVideo], @"Keep the selected occurrence in a normal playlist");
+        fixturePlaylistPage = @[third, first];
+        fixturePlaylistNext = @"page3";
+        [queue loadMore:^(NSError *error) { NSCAssert(!error, @"Continuation succeeds"); }];
+        Deliver();
+        NSCAssert(queue.items.count == 5 && [queue nextVideo] == third && [queue.continuation isEqualToString:@"page3"], @"Normal playlist continuation preserves order and repeated tracks");
+        playlist.isMix = YES;
+        TBWatchQueue *mix = [[TBWatchQueue alloc] initWithPlaylist:playlist items:@[second, third] currentVideo:first index:NSNotFound continuation:@"more"];
+        NSCAssert(mix.index == 0 && mix.items.firstObject == first && [mix nextVideo] == second, @"Attach a Mix without changing the current video");
+        fixturePlaylistPage = @[third, QueueVideo(@"fourth")];
+        fixturePlaylistNext = @"last";
+        [mix loadMore:nil];
+        Deliver();
+        NSCAssert(mix.items.count == 4 && [mix.continuation isEqualToString:@"last"], @"Mix continuation excludes repeated suggestions");
+        fixturePlaylistPage = @[QueueVideo(@"late")];
+        fixturePlaylistNext = nil;
+        [mix loadMore:nil];
+        [mix cancelLoad];
+        Deliver();
+        NSCAssert(mix.items.count == 4 && [mix.continuation isEqualToString:@"last"] && !mix.loading, @"Cancelled queue callbacks cannot replace a new playback context");
         TBPlaybackLog(@"Playback failure https://media.example/videoplayback?signature=private-value");
         TBPlaybackLog(@"Authorization: Bearer another-private-value");
         NSString *snapshot = TBPlaybackLogSnapshot();

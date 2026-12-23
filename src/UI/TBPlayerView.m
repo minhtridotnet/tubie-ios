@@ -53,6 +53,8 @@ static void *TBVolumeContext = &TBVolumeContext;
 @property (nonatomic, strong) UITapGestureRecognizer *doubleTap;
 @property (nonatomic, strong) UITapGestureRecognizer *twoFingerTap;
 @property (nonatomic, strong) UIPinchGestureRecognizer *pinch;
+@property (nonatomic) BOOL pinchingPicture;
+@property (nonatomic) CGFloat pinchPictureScale;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
 @property (nonatomic, strong) UIPanGestureRecognizer *minimizePan;
 @property (nonatomic, strong) UILongPressGestureRecognizer *hold;
@@ -74,6 +76,15 @@ static void *TBVolumeContext = &TBVolumeContext;
 @property (nonatomic, strong) NSTimer *volumeTimer;
 @property (nonatomic) NSUInteger hudGeneration;
 @end
+
+CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
+{
+    BOOL split = TBIsPad() && bounds.size.width > bounds.size.height && !cinemaMode;
+    CGFloat width = split ? floor(bounds.size.width * 2.0 / 3.0) : bounds.size.width;
+    CGFloat height = width * 9.0 / 16.0;
+    if (!split) height = MIN(floor(height), floor(bounds.size.height * 0.56));
+    return CGRectMake(0, top, width, height);
+}
 
 @implementation TBPlayerView
 
@@ -303,6 +314,8 @@ static void *TBVolumeContext = &TBVolumeContext;
 - (UIView *)takeVideoSurface
 {
     UIView *surface = self.videoView;
+    surface.transform = CGAffineTransformIdentity;
+    self.playerLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     self.videoView = nil;
     _player = nil;
     return surface;
@@ -342,7 +355,8 @@ static void *TBVolumeContext = &TBVolumeContext;
 
 - (void)setZoomMode:(NSInteger)zoomMode
 {
-    _zoomMode = self.fullscreen ? MAX(0, MIN(3, zoomMode)) : 0;
+    _zoomMode = self.fullscreen && zoomMode ? 1 : 0;
+    self.pinchingPicture = NO;
     [self reloadGestureSettings];
     [self setNeedsLayout];
 }
@@ -602,7 +616,7 @@ static void *TBVolumeContext = &TBVolumeContext;
     BOOL enabled = self.advancedGesturesEnabled;
     self.doubleTap.enabled = enabled && !self.isLive && [TBSettings skipGesture];
     self.twoFingerTap.enabled = enabled && [TBSettings twoFingerTapGesture];
-    self.pinch.enabled = enabled && self.zoomMode == 0 && [TBSettings pinchFullscreenGesture];
+    self.pinch.enabled = enabled && [TBSettings pinchFullscreenGesture];
     self.pan.enabled = enabled && self.fullscreen && [TBSettings volumeBrightnessGesture];
     self.minimizePan.enabled = enabled && !self.fullscreen && !self.isLive && !self.minimizeButtonHidden &&
         [self.delegate respondsToSelector:@selector(playerView:minimizeDrag:)];
@@ -669,11 +683,47 @@ static void *TBVolumeContext = &TBVolumeContext;
     if (gesture.state == UIGestureRecognizerStateRecognized) [self playTapped];
 }
 
+- (CGFloat)fillScale
+{
+    CGSize video = self.player.currentItem.presentationSize, view = self.bounds.size;
+    if (video.width <= 0 || video.height <= 0 || view.width <= 0 || view.height <= 0) return 1;
+    CGFloat horizontal = view.width / video.width, vertical = view.height / video.height;
+    return MAX(horizontal, vertical) / MIN(horizontal, vertical);
+}
+
 - (void)pinched:(UIPinchGestureRecognizer *)gesture
 {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-    if ((!self.fullscreen && gesture.scale >= 1.2) || (self.fullscreen && gesture.scale <= 0.8)) {
-        [self fullscreenTapped];
+    if (!self.fullscreen) {
+        if (gesture.state == UIGestureRecognizerStateEnded && gesture.scale >= 1.2) [self fullscreenTapped];
+        return;
+    }
+    CGFloat fill = [self fillScale];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        self.pinchingPicture = YES;
+        self.pinchPictureScale = self.zoomMode ? fill : 1;
+        self.playerLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+        self.videoView.transform = CGAffineTransformMakeScale(self.pinchPictureScale, self.pinchPictureScale);
+    } else if (gesture.state == UIGestureRecognizerStateChanged && self.pinchingPicture) {
+        self.pinchPictureScale = MAX(1, MIN(fill, (self.zoomMode ? fill : 1) * gesture.scale));
+        self.videoView.transform = CGAffineTransformMakeScale(self.pinchPictureScale, self.pinchPictureScale);
+    } else if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
+        BOOL finished = gesture.state == UIGestureRecognizerStateEnded;
+        BOOL exit = finished && !self.zoomMode && gesture.scale <= 0.8;
+        NSInteger mode = self.zoomMode;
+        if (finished && gesture.scale >= 1.12 && fill > 1.01) mode = 1;
+        else if (finished && gesture.scale <= 0.88) mode = 0;
+        self.pinchingPicture = NO;
+        if (exit) { self.zoomMode = 0; [self fullscreenTapped]; return; }
+        [UIView animateWithDuration:0.18 animations:^{
+            CGFloat target = mode ? fill : 1;
+            self.videoView.transform = CGAffineTransformMakeScale(target, target);
+        } completion:^(BOOL completed) {
+            if (!self.pinchingPicture && self.fullscreen) {
+                self.zoomMode = mode;
+                [self setNeedsLayout];
+                [self layoutIfNeeded];
+            }
+        }];
     }
 }
 
@@ -886,9 +936,8 @@ static void *TBVolumeContext = &TBVolumeContext;
     self.clipsToBounds = YES;
     self.videoView.transform = CGAffineTransformIdentity;
     self.videoView.frame = b;
-    self.playerLayer.videoGravity = self.zoomMode == 1 ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
-    CGFloat scale = self.zoomMode == 2 ? 1.5 : (self.zoomMode == 3 ? 2.0 : 1.0);
-    self.videoView.transform = CGAffineTransformMakeScale(scale, scale);
+    self.playerLayer.videoGravity = self.zoomMode && !self.pinchingPicture ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    if (self.pinchingPicture) self.videoView.transform = CGAffineTransformMakeScale(self.pinchPictureScale, self.pinchPictureScale);
     self.controls.frame = b;
     CGFloat top = self.topInset;
     // (the controls keep clear of the notch's sides and the home indicator; the gradients run to the edges)
@@ -902,6 +951,13 @@ static void *TBVolumeContext = &TBVolumeContext;
     self.closeButton.frame = CGRectMake(left + 4, top + 2, 40, 40);
     CGFloat textX = left + 48;
     self.minimizeButton.frame = self.closeButton.frame;
+    for (UIButton *button in @[self.minimizeButton, self.settingsButton]) {
+        button.layer.shadowColor = [UIColor blackColor].CGColor;
+        button.layer.shadowOffset = CGSizeMake(0, 1);
+        button.layer.shadowRadius = 3;
+        button.layer.shadowOpacity = 0.9;
+        button.clipsToBounds = NO;
+    }
     CGFloat textEnd = b.size.width - right - 8;
     if (!self.settingsButton.hidden) {
         self.settingsButton.frame = CGRectMake(textEnd - 40, top + 2, 40, 40);

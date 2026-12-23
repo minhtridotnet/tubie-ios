@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 
 @class TBPlayerView;
+CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 
 @protocol TBPlayerViewDelegate <NSObject>
 - (void)playerViewDidTapPlayPause:(TBPlayerView *)view;
@@ -36,7 +37,7 @@
 @property (nonatomic) BOOL isLive;                   // LIVE badge instead of the slider
 @property (nonatomic) BOOL playing;                  // the play/pause button's state
 @property (nonatomic) BOOL replay;
-@property (nonatomic) NSInteger zoomMode; // Fit, Fill, 1.5x, 2x
+@property (nonatomic) NSInteger zoomMode; // Fit (0) or Fill (1)
 @property (nonatomic) BOOL fullscreen;               // the button's state
 @property (nonatomic) BOOL chatVisible;
 @property (nonatomic) BOOL chatButtonHidden;         // (no chat for clips)

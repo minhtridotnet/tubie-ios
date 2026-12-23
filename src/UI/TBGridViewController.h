@@ -20,6 +20,7 @@ typedef TBHTTPTask *(^TBGridLoader)(NSString *continuation, TBItemsCompletion co
 @property (nonatomic) TBGridStyle style;
 @property (nonatomic, copy) TBGridLoader loader;
 @property (nonatomic, readonly, strong) PSUICollectionView *collectionView;
+@property (nonatomic, readonly, copy) NSString *nextContinuation;
 @property (nonatomic, readonly, strong) NSArray *items;         // every item, in order
 @property (nonatomic, copy) NSString *emptyText;               // shown when the first page is empty
 @property (nonatomic) BOOL refreshesOnAppear;                  // reload when the view appears after a while (default YES)
@@ -31,6 +32,8 @@ typedef TBHTTPTask *(^TBGridLoader)(NSString *continuation, TBItemsCompletion co
 - (void)setHeaderHeight:(CGFloat)height;
 
 - (void)reload;                                                // from the first page
+- (void)beginPagedItems:(NSArray *)items continuation:(NSString *)continuation rowsPerPage:(NSUInteger)rows;
+@property (nonatomic) BOOL allowsRepeatedItems;
 - (void)replaceItems:(NSArray *)items;                         // a fixed list (no paging)
 - (void)replaceShelves:(NSArray *)shelves;                     // TBShelf: sections with titles (no paging)
 - (void)setLoader:(TBGridLoader)loader andReload:(BOOL)reload;

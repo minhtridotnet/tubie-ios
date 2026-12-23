@@ -135,7 +135,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     return sw;
 }
 
-+ (NSArray *)qualityKeys { return @[ TBQualityAuto, @"1080", @"720", @"480", @"360", @"240", @"144" ]; }
++ (NSArray *)qualityKeys { return [TBUtils deviceIsOldGeneration] ? @[ TBQualityAuto, @"720", @"480", @"360", @"240", @"144" ] : @[ TBQualityAuto, @"1080", @"720", @"480", @"360", @"240", @"144" ]; }
 
 + (NSString *)qualityTitle:(NSString *)key
 {
@@ -171,7 +171,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 {
     switch ((TBSettingsSection)section) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn] ? 2 : 3;   // (signed out: sign in, client id, client secret)
-        case TBSectionPlayback: return TBIsPad() ? 7 : 6;
+        case TBSectionPlayback: return TBIsPad() ? 6 : 5;
         case TBSectionGestures: return 6;
         case TBSectionSponsorBlock: return 2;
         case TBSectionCaptions: return 2;
@@ -213,7 +213,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn]
             ? L(@"Subscriptions and likes are linked to the account. The watch history and \"watch later\" stay on this device: YouTube's API does not offer them.")
             : L(@"Sign in by scanning the QR code with your phone or entering the code at youtube.com/activate. You can also specify a custom Google OAuth client ID and secret if desired.");
-        case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\". \"MP4 only\" plays the plain 360p file instead of the adaptive stream.");
+        case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
         case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
         case TBSectionContent: return L(@"The language of titles and the region of the explore pages, as YouTube offers them. Static GIFs use less memory; large animations use a still preview.");
@@ -282,10 +282,6 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.accessoryView = [self switchOn:[TBSettings keepScreenOn] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             } else if (row == 4) {
-                cell.textLabel.text = L(@"MP4 only (360p)");
-                cell.accessoryView = [self switchOn:[TBSettings progressiveOnly] tag:tag];
-                cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            } else if (row == 5) {
                 cell.textLabel.text = L(@"Centered playback controls");
                 cell.accessoryView = [self switchOn:[TBSettings centeredControls] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -480,9 +476,8 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     if (sec == TBSectionPlayback && row == 1) [TBSettings setAutoplayNext:sw.on];
     else if (sec == TBSectionPlayback && row == 2) [TBSettings setBackgroundAudio:sw.on];
     else if (sec == TBSectionPlayback && row == 3) [TBSettings setKeepScreenOn:sw.on];
-    else if (sec == TBSectionPlayback && row == 4) [TBSettings setProgressiveOnly:sw.on];
-    else if (sec == TBSectionPlayback && row == 5) [TBSettings setCenteredControls:sw.on];
-    else if (sec == TBSectionPlayback && row == 6) [TBSettings setCinemaMode:sw.on];
+    else if (sec == TBSectionPlayback && row == 4) [TBSettings setCenteredControls:sw.on];
+    else if (sec == TBSectionPlayback && row == 5) [TBSettings setCinemaMode:sw.on];
     else if (sec == TBSectionGestures && row == 0) [TBSettings setVolumeBrightnessGesture:sw.on];
     else if (sec == TBSectionGestures && row == 1) [TBSettings setTwoFingerTapGesture:sw.on];
     else if (sec == TBSectionGestures && row == 2) [TBSettings setSkipGesture:sw.on];

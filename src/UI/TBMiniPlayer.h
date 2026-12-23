@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import "TBModels.h"
+@class TBWatchQueue;
 #import "TBPlayback.h"
 
 // A snapshot of a playing video handed between the full watch screen and the floating mini player. It carries the live
@@ -10,8 +11,7 @@
 @property (nonatomic, strong) UIView *videoSurface;
 @property (nonatomic, strong) TBVideo *video;
 @property (nonatomic, strong) TBPlaybackSource *source;
-@property (nonatomic, strong) NSArray *queue;
-@property (nonatomic) NSUInteger queueIndex;
+@property (nonatomic, strong) TBWatchQueue *playQueue;
 @property (nonatomic, copy) NSString *quality;
 @property (nonatomic, strong) TBVariant *currentVariant;
 @property (nonatomic) double position;
@@ -26,6 +26,8 @@
 @property (nonatomic) float verifiedLegacyRate;
 @property (nonatomic) float rejectedLegacyRate;
 @property (nonatomic) BOOL speedLookupFailed;
+@property (nonatomic) BOOL manualMP4;
+@property (nonatomic) BOOL advanceWhenAdopted;
 @property (nonatomic) BOOL speedMP4;        // iOS 6: the item is the MP4 played for another speed (not the HLS rendition)
 // Plays at the chosen speed ([AVPlayer play] alone would fall back to 1x)
 - (void)play;

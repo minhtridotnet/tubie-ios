@@ -63,6 +63,15 @@ static void TBFindAll(id node, NSString *key, NSMutableArray *into, NSInteger de
     }
 }
 
+static NSDictionary *TBWatchPlaylistPanel(NSDictionary *watchResults)
+{
+    NSDictionary *wrapper = TBDict(watchResults[@"playlist"]);
+    NSDictionary *panel = TBDict(wrapper[@"playlist"]);
+    if (TBArr(panel[@"contents"])) return panel;
+    if (TBArr(wrapper[@"contents"])) return wrapper;
+    return TBFindFirst(wrapper, @"playlistPanelRenderer");
+}
+
 static NSString *TBBrowseIdIn(id node)
 {
     // navigationEndpoint / onTap / innertubeCommand -> browseEndpoint.browseId
@@ -226,6 +235,12 @@ static TBPlaylist *TBPlaylistFromLockup(NSDictionary *lockup)
     NSString *contentId = TBStr(lockup[@"contentId"]);
     if ([contentId hasPrefix:@"VL"]) contentId = [contentId substringFromIndex:2];
     p.playlistId = contentId;
+    NSDictionary *watch = TBFindFirst(lockup, @"watchEndpoint") ?: TBFindFirst(lockup, @"watchPlaylistEndpoint");
+    NSString *type = TBStr(lockup[@"contentType"]) ?: @"";
+    if (!p.playlistId.length) p.playlistId = TBStr(watch[@"playlistId"]);
+    p.isMix = [p.playlistId hasPrefix:@"RD"] || [type rangeOfString:@"RADIO"].location != NSNotFound || [type rangeOfString:@"MIX"].location != NSNotFound;
+    p.seedVideoId = TBStr(watch[@"videoId"]);
+    p.playlistParams = TBStr(watch[@"params"]);
     if (!p.playlistId.length) return nil;
     NSDictionary *meta = TBDict(TBDict(lockup[@"metadata"])[@"lockupMetadataViewModel"]);
     p.title = TBText(meta[@"title"]);
@@ -301,13 +316,17 @@ static TBChannel *TBChannelFromRenderer(NSDictionary *r)
 static TBPlaylist *TBPlaylistFromRenderer(NSDictionary *r)
 {
     TBPlaylist *p = [[TBPlaylist alloc] init];
-    p.playlistId = TBStr(r[@"playlistId"]);
+    NSDictionary *watch = TBFindFirst(r, @"watchEndpoint") ?: TBFindFirst(r, @"watchPlaylistEndpoint");
+    p.playlistId = TBStr(r[@"playlistId"]) ?: TBStr(watch[@"playlistId"]);
+    p.isMix = [p.playlistId hasPrefix:@"RD"];
+    p.seedVideoId = TBStr(watch[@"videoId"]);
+    p.playlistParams = TBStr(watch[@"params"]);
     if (!p.playlistId.length) return nil;
     p.title = TBText(r[@"title"]);
     NSArray *thumbs = TBArr(r[@"thumbnails"]);
     p.thumbnailURL = TBThumbnailURL(thumbs.count ? thumbs[0] : r[@"thumbnail"]) ?: TBThumbnailURL(TBFindFirst(r[@"thumbnailRenderer"], @"thumbnail"));
     NSString *count = TBText(r[@"videoCountText"]) ?: (TBText(r[@"videoCountShortText"]) ?: TBStr(r[@"videoCount"]));
-    if (count.length && [count rangeOfString:@"video" options:NSCaseInsensitiveSearch].location == NSNotFound) count = [NSString stringWithFormat:L(@"%@ videos"), count];
+    if (count.length && !p.isMix && [count rangeOfString:@"video" options:NSCaseInsensitiveSearch].location == NSNotFound) count = [NSString stringWithFormat:L(@"%@ videos"), count];
     p.videoCountText = count;
     NSDictionary *owner = TBDict(r[@"shortBylineText"]) ?: TBDict(r[@"longBylineText"]);
     p.ownerName = TBText(owner);
@@ -409,7 +428,7 @@ static NSSet *TBItemKeys(void)
     dispatch_once(&once, ^{
         keys = [NSSet setWithArray:@[ @"videoRenderer", @"compactVideoRenderer", @"gridVideoRenderer", @"playlistVideoRenderer", @"playlistPanelVideoRenderer",
                                       @"videoWithContextRenderer", @"reelItemRenderer", @"shortsLockupViewModel", @"lockupViewModel", @"tileRenderer",
-                                      @"channelRenderer", @"gridChannelRenderer", @"playlistRenderer", @"gridPlaylistRenderer", @"compactPlaylistRenderer",
+                                      @"channelRenderer", @"gridChannelRenderer", @"playlistRenderer", @"gridPlaylistRenderer", @"compactPlaylistRenderer", @"radioRenderer", @"compactRadioRenderer",
                                       @"continuationItemRenderer" ]];
     });
     return keys;
@@ -422,7 +441,7 @@ static NSSet *TBSkipKeys(void)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         keys = [NSSet setWithArray:@[ @"adSlotRenderer", @"promotedSparklesWebRenderer", @"promotedVideoRenderer", @"movieRenderer", @"compactMovieRenderer",
-                                      @"radioRenderer", @"compactRadioRenderer", @"showRenderer", @"searchRefinementCardRenderer", @"horizontalCardListRenderer",
+                                      @"showRenderer", @"searchRefinementCardRenderer", @"horizontalCardListRenderer",
                                       @"backgroundPromoRenderer", @"messageRenderer", @"didYouMeanRenderer", @"showingResultsForRenderer", @"infoPanelContainerRenderer",
                                       @"topbar", @"header", @"engagementPanels", @"playerOverlays", @"frameworkUpdates", @"responseContext",
                                       @"menu", @"menuRenderer", @"trackingParams", @"accessibility", @"searchFilterRenderer", @"sortFilterSubMenuRenderer", @"chipCloudRenderer",
@@ -455,7 +474,7 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
             }
             if ([key isEqualToString:@"lockupViewModel"]) {
                 NSString *type = TBStr(r[@"contentType"]) ?: @"";
-                if ([type rangeOfString:@"PLAYLIST"].location != NSNotFound || [type rangeOfString:@"PODCAST"].location != NSNotFound || [type rangeOfString:@"ALBUM"].location != NSNotFound) item = TBPlaylistFromLockup(r);
+                if ([type rangeOfString:@"RADIO"].location != NSNotFound || [type rangeOfString:@"MIX"].location != NSNotFound || [type rangeOfString:@"PLAYLIST"].location != NSNotFound || [type rangeOfString:@"PODCAST"].location != NSNotFound || [type rangeOfString:@"ALBUM"].location != NSNotFound) item = TBPlaylistFromLockup(r);
                 else if ([type rangeOfString:@"CHANNEL"].location != NSNotFound) item = TBChannelFromLockup(r);
                 else item = TBVideoFromLockup(r);
             } else if ([key isEqualToString:@"shortsLockupViewModel"]) {
@@ -473,6 +492,7 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
                 item = TBChannelFromRenderer(r);
             } else {
                 item = TBPlaylistFromRenderer(r);
+                if ([key isEqualToString:@"radioRenderer"] || [key isEqualToString:@"compactRadioRenderer"]) [(TBPlaylist *)item setIsMix:YES];
             }
             if (item) [items addObject:item];
             continue;
@@ -779,6 +799,58 @@ static NSString *TBCommentCountLabel(NSString *text)
     }];
 }
 
++ (TBHTTPTask *)relatedContinuation:(NSString *)continuation completion:(TBItemsCompletion)completion
+{
+    return [self call:@"next" body:@{@"continuation": continuation ?: @""} client:TBClientWeb completion:^(NSDictionary *response, NSError *error) {
+        if (error) { completion(nil, nil, error); return; }
+        id scope = response[@"onResponseReceivedEndpoints"] ?: response[@"onResponseReceivedActions"] ?: response[@"continuationContents"] ?: response;
+        NSString *next = nil;
+        NSArray *items = [self itemsInNode:scope continuation:&next];
+        completion(items, next, nil);
+    }];
+}
+
++ (TBHTTPTask *)playlistPage:(TBPlaylist *)playlist continuation:(NSString *)continuation
+              completion:(void (^)(TBPlaylist *, NSArray *, NSString *, NSError *))completion
+{
+    if (!playlist.isMix && ![playlist.playlistId hasPrefix:@"RD"]) {
+        if (!continuation.length) return [self playlist:playlist.playlistId completion:completion];
+        return [self browse:nil params:nil continuation:continuation completion:^(NSDictionary *response, NSArray *items, NSString *next, NSError *error) {
+            completion(playlist, items, next, error);
+        }];
+    }
+    NSMutableDictionary *body = [NSMutableDictionary dictionary];
+    if (continuation.length) body[@"continuation"] = continuation;
+    else {
+        body[@"playlistId"] = playlist.playlistId ?: @"";
+        if (playlist.seedVideoId.length) body[@"videoId"] = playlist.seedVideoId;
+        else if (playlist.playlistId.length == 13 && [playlist.playlistId hasPrefix:@"RD"]) body[@"videoId"] = [playlist.playlistId substringFromIndex:2];
+        if (playlist.playlistParams.length) body[@"params"] = playlist.playlistParams;
+    }
+    return [self call:@"next" body:body client:TBClientWeb completion:^(NSDictionary *response, NSError *error) {
+        if (error) { completion(nil, nil, nil, error); return; }
+        NSDictionary *panel = TBWatchPlaylistPanel(TBDict(TBDict(response[@"contents"])[@"twoColumnWatchNextResults"]));
+        if (!panel) panel = TBFindFirst(response[@"continuationContents"], @"playlistPanelContinuation");
+        if (!panel) panel = TBFindFirst(response, @"playlistPanelContinuation");
+        id scope = panel[@"contents"];
+        if (!scope && continuation.length) scope = response[@"onResponseReceivedEndpoints"] ?: response[@"onResponseReceivedActions"];
+        NSString *next = nil;
+        NSArray *items = [self itemsInNode:scope continuation:&next];
+        if (!next.length) {
+            NSDictionary *data = TBFindFirst(panel[@"continuations"], @"nextContinuationData") ?: TBFindFirst(panel[@"continuations"], @"nextRadioContinuationData");
+            next = TBStr(data[@"continuation"]);
+        }
+        if (!items.count && !continuation.length) {
+            completion(nil, nil, nil, TBMakeError(TBErrorAPI, L(@"This Mix could not be loaded.")));
+            return;
+        }
+        playlist.isMix = YES;
+        if (TBText(panel[@"title"]).length) playlist.title = TBText(panel[@"title"]);
+        if (!playlist.title.length) playlist.title = L(@"Mix");
+        completion(playlist, items, next, nil);
+    }];
+}
+
 + (TBHTTPTask *)playlist:(NSString *)playlistId
               completion:(void (^)(TBPlaylist *playlist, NSArray *items, NSString *continuation, NSError *error))completion
 {
@@ -884,7 +956,8 @@ static NSString *TBCommentCountLabel(NSString *text)
         for (NSDictionary *r in renderers) {
             NSString *title = TBText(r[@"title"]) ?: TBText(r[@"headerRenderer"]);
             if (!title.length) title = TBText([TBDict(TBDict(r[@"header"])[@"shelfHeaderRenderer"]) objectForKey:@"title"]);
-            NSArray *items = [self itemsInNode:r[@"content"] ?: (r[@"contents"] ?: r[@"items"]) continuation:NULL];
+            NSString *shelfNext = nil;
+            NSArray *items = [self itemsInNode:r[@"content"] ?: (r[@"contents"] ?: r[@"items"]) continuation:&shelfNext];
             NSMutableArray *fresh = [NSMutableArray array];
             for (id item in items) {
                 NSString *key = [item isKindOfClass:[TBVideo class]] ? [(TBVideo *)item videoId] : ([item isKindOfClass:[TBPlaylist class]] ? [(TBPlaylist *)item playlistId] : [(TBChannel *)item channelId]);
@@ -899,6 +972,9 @@ static NSString *TBCommentCountLabel(NSString *text)
             NSDictionary *endpoint = TBFindFirst(r[@"endpoint"] ?: r[@"title"], @"browseEndpoint");
             shelf.browseId = TBStr(endpoint[@"browseId"]);
             shelf.params = TBStr(endpoint[@"params"]);
+            shelf.authenticated = YES;
+            shelf.recommendations = [browseId isEqualToString:@"FEwhat_to_watch"];
+            shelf.continuation = shelfNext.length ? shelfNext : (!shelf.browseId.length && shelf.recommendations ? continuation : nil);
             [shelves addObject:shelf];
         }
         if (!shelves.count && allItems.count) {
@@ -908,6 +984,9 @@ static NSString *TBCommentCountLabel(NSString *text)
                 TBShelf *shelf = [[TBShelf alloc] init];
                 shelf.title = TBStr(TBDict(TBDict(response[@"metadata"])[@"channelMetadataRenderer"])[@"title"]) ?: L(@"Recommended");
                 shelf.items = videos;
+                shelf.authenticated = YES;
+                shelf.recommendations = [browseId isEqualToString:@"FEwhat_to_watch"];
+                shelf.continuation = continuation;
                 [shelves addObject:shelf];
             }
         }
@@ -1115,7 +1194,25 @@ static NSString *TBCommentCountLabel(NSString *text)
         }
         info.commentCountText = TBCommentCountLabel(info.commentCountText);
         NSString *relatedNext = nil;
-        info.related = [self itemsInNode:results[@"secondaryResults"] continuation:&relatedNext];
+        NSMutableArray *related = [NSMutableArray array];
+        for (id item in [self itemsInNode:results[@"secondaryResults"] continuation:&relatedNext]) {
+            if ([item isKindOfClass:[TBVideo class]] || [item isKindOfClass:[TBPlaylist class]]) [related addObject:item];
+        }
+        NSDictionary *panel = TBWatchPlaylistPanel(results);
+        NSString *mixId = TBStr(panel[@"playlistId"]);
+        if ([mixId hasPrefix:@"RD"]) {
+            BOOL found = NO;
+            for (id item in related) if ([item isKindOfClass:[TBPlaylist class]] && [[item playlistId] isEqualToString:mixId]) { found = YES; break; }
+            if (!found) {
+                TBPlaylist *mix = [[TBPlaylist alloc] init];
+                mix.playlistId = mixId;
+                mix.isMix = YES;
+                mix.seedVideoId = videoId;
+                mix.title = TBText(panel[@"title"]) ?: L(@"Mix");
+                [related insertObject:mix atIndex:0];
+            }
+        }
+        info.related = related;
         info.relatedContinuation = relatedNext;
         if (!info.title.length && !info.related.count) { completion(nil, TBMakeError(TBErrorAPI, L(@"This video is not available."))); return; }
         completion(info, nil);

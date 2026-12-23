@@ -374,7 +374,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
         play(ready);
         return;
     }
-    self.loadTask = [TBPlayback sourceForVideo:video.videoId preferProgressive:[TBSettings progressiveOnly] completion:^(TBPlaybackSource *source, NSError *error) {
+    self.loadTask = [TBPlayback sourceForVideo:video.videoId preferProgressive:NO completion:^(TBPlaybackSource *source, NSError *error) {
         TBShortsViewController *s = weakSelf;
         if (!s || s.loadGeneration != generation) return;
         s.loadTask = nil;
@@ -396,7 +396,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     self.nextSource = nil;
     self.nextSourceId = nil;
     __weak TBShortsViewController *weakSelf = self;
-    self.preloadTask = [TBPlayback sourceForVideo:next.videoId preferProgressive:[TBSettings progressiveOnly] completion:^(TBPlaybackSource *source, NSError *error) {
+    self.preloadTask = [TBPlayback sourceForVideo:next.videoId preferProgressive:NO completion:^(TBPlaybackSource *source, NSError *error) {
         TBShortsViewController *s = weakSelf;
         if (!s) return;
         s.preloadTask = nil;
@@ -497,7 +497,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     [self.spinner startAnimating];
     NSUInteger generation = self.loadGeneration;
     __weak TBShortsViewController *weakSelf = self;
-    self.loadTask = [TBPlayback sourceForVideo:video.videoId preferProgressive:[TBSettings progressiveOnly]
+    self.loadTask = [TBPlayback sourceForVideo:video.videoId preferProgressive:NO
                                          live:NO excluding:self.failedSelections completion:^(TBPlaybackSource *source, NSError *failure) {
         TBShortsViewController *s = weakSelf;
         if (!s || s.loadGeneration != generation) return;

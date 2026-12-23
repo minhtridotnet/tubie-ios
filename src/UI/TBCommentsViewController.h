@@ -10,4 +10,7 @@
 @property (nonatomic, copy) NSString *replyParentId;
 @property (nonatomic, strong) TBComment *parentComment;
 @property (nonatomic, copy) void (^onCount)(NSString *count);
+@property (nonatomic) BOOL inlinePanel;
+- (void)showInlinePanel;
+- (void)hideInlinePanel;
 @end

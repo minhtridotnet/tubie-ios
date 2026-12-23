@@ -9,6 +9,11 @@
 - Aspect-aware Shorts viewport and animated vertical paging.
 - Configurable thumbnail quality, playback diagnostics and offline license notices.
 
+- Build revision in About, wider iPad player, and gesture-driven Fit/Fill.
+- Mix and playlist queues in Now Playing, continuation paging, and a cancellable autoplay countdown.
+- Inline comments and replies, compact comments and expandable video descriptions.
+- Device-specific thumbnail, GIF and quality defaults.
+
 ## 0.5.9
 
 - Preflight completed livestream recordings, retry individual failed renditions, and normalize compatible legacy HLS recording playlists.

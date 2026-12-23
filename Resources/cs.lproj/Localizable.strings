@@ -411,3 +411,12 @@
 "Fill" = "Vyplnit";
 "Unavailable" = "Nedostupné";
 "Comments are unavailable." = "Komentáře nejsou dostupné.";
+
+"Up next in %ld" = "Další za %ld";
+"On (playlist)" = "Zapnuto (playlist)";
+"Mix" = "Mix";
+"This Mix could not be loaded." = "Mix se nepodařilo načíst.";
+"Read more" = "Přečíst více";
+"Back to comments" = "Zpět ke komentářům";
+"The MP4 stream is unavailable." = "MP4 stream není dostupný.";
+"Loading..." = "Načítání...";

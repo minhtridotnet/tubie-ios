@@ -33,6 +33,8 @@ static NSString * const kFooterId = @"footer";
 @property (nonatomic, strong) PSUICollectionViewFlowLayout *layout;
 @property (nonatomic, strong) NSMutableArray *sections;        // TBShelf; a plain list is one shelf without a title
 @property (nonatomic, copy) NSString *nextContinuation;
+@property (nonatomic, strong) NSMutableArray *bufferedItems;
+@property (nonatomic) NSUInteger rowsPerPage;
 @property (nonatomic) BOOL hasMore;
 @property (nonatomic) BOOL loading;
 @property (nonatomic) BOOL fixedList;
@@ -285,17 +287,53 @@ static NSString * const kFooterId = @"footer";
         }
         s.loadedAt = [NSDate date];
         [s.sections removeAllObjects];
-        [s plainShelf].items = [s uniqueItems:items ?: @[] known:nil];
         s.nextContinuation = continuation;
-        s.hasMore = continuation.length > 0;
-        [s.collectionView reloadData];
+        if (s.rowsPerPage) {
+            s.bufferedItems = [[s uniqueItems:items ?: @[] known:nil] mutableCopy];
+            [s revealBufferedPage];
+        } else {
+            [s plainShelf].items = [s uniqueItems:items ?: @[] known:nil];
+            s.hasMore = continuation.length > 0;
+            [s.collectionView reloadData];
+        }
         if (!s.items.count) [s showMessage:s.emptyText retry:NO];
     });
 }
 
+- (void)beginPagedItems:(NSArray *)items continuation:(NSString *)continuation rowsPerPage:(NSUInteger)rows
+{
+    [self view];
+    self.rowsPerPage = rows;
+    self.bufferedItems = [[self uniqueItems:items ?: @[] known:nil] mutableCopy];
+    self.nextContinuation = continuation;
+    self.fixedList = NO;
+    self.loadedAt = [NSDate date];
+    self.refreshesOnAppear = NO;
+    [self.sections removeAllObjects];
+    [self revealBufferedPage];
+}
+
+- (void)revealBufferedPage
+{
+    TBShelf *shelf = [self plainShelf];
+    NSUInteger pageSize = MAX((NSUInteger)1, self.rowsPerPage * (NSUInteger)[self columnsInSection:0]);
+    NSUInteger count = MIN(pageSize, self.bufferedItems.count);
+    if (count) {
+        NSArray *page = [self.bufferedItems subarrayWithRange:NSMakeRange(0, count)];
+        shelf.items = [shelf.items arrayByAddingObjectsFromArray:page];
+        [self.bufferedItems removeObjectsInRange:NSMakeRange(0, count)];
+    }
+    self.hasMore = self.bufferedItems.count > 0 || self.nextContinuation.length > 0;
+    [self.collectionView reloadData];
+    [self showMessage:self.items.count ? nil : self.emptyText retry:NO];
+}
+
 - (void)loadMore
 {
-    if (self.loading || !self.hasMore || self.fixedList || !self.loader) return;
+    if (self.loading || !self.hasMore || self.fixedList) return;
+    if (self.rowsPerPage && self.bufferedItems.count) { [self revealBufferedPage]; return; }
+    if (!self.loader || !self.nextContinuation.length) return;
+    NSString *previousToken = self.nextContinuation;
     self.loading = YES;
     __weak TBGridViewController *weakSelf = self;
     self.task = self.loader(self.nextContinuation, ^(NSArray *items, NSString *continuation, NSError *error) {
@@ -310,16 +348,22 @@ static NSString * const kFooterId = @"footer";
         }
         TBShelf *shelf = [s plainShelf];
         NSArray *fresh = [s uniqueItems:items known:shelf.items];
-        shelf.items = [shelf.items arrayByAddingObjectsFromArray:fresh];
-        s.nextContinuation = continuation;
-        s.hasMore = continuation.length > 0 && items.count > 0;
-        [s.collectionView reloadData];
+        s.nextContinuation = [continuation isEqualToString:previousToken] ? nil : continuation;
+        if (s.rowsPerPage) {
+            [s.bufferedItems addObjectsFromArray:fresh];
+            [s revealBufferedPage];
+        } else {
+            shelf.items = [shelf.items arrayByAddingObjectsFromArray:fresh];
+            s.hasMore = s.nextContinuation.length > 0 && items.count > 0;
+            [s.collectionView reloadData];
+        }
     });
 }
 
 // (the API repeats items across pages now and then)
 - (NSArray *)uniqueItems:(NSArray *)items known:(NSArray *)known
 {
+    if (self.allowsRepeatedItems) return items ?: @[];
     NSMutableSet *seen = [NSMutableSet set];
     for (id item in known) [seen addObject:[self identityOf:item]];
     NSMutableArray *fresh = [NSMutableArray array];
@@ -548,7 +592,9 @@ static NSString * const kFooterId = @"footer";
     if ([self.refreshControl isKindOfClass:[TBRefreshControl class]]) [self.refreshControl trackScrollView:scrollView released:NO];
     if (!self.hasMore || self.loading) return;
     CGFloat bottom = scrollView.contentOffset.y + scrollView.bounds.size.height;
-    if (bottom > scrollView.contentSize.height - scrollView.bounds.size.height) [self loadMore];
+    if (self.rowsPerPage) {
+        if ((scrollView.dragging || scrollView.decelerating) && bottom > scrollView.contentSize.height - 80) [self loadMore];
+    } else if (bottom > scrollView.contentSize.height - scrollView.bounds.size.height) [self loadMore];
 }
 
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate

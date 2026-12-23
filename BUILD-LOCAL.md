@@ -20,7 +20,7 @@ used in a GitHub repository with Actions enabled.
    mkdir -p Resources/licenses
    curl -fsSL https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/MPL-2.0.txt -o Resources/licenses/Mozilla-MPL-2.0.txt
    ```
-   The Makefile collects the other license texts and generates the offline HTML page.
+   The Makefile collects the other license texts, generates the offline HTML page, and records the short Git revision for About.
 5. Set `THEOS`, then run `make clean package FINALPACKAGE=1`.
    Use `THEOS_PACKAGE_SCHEME=rootless` only for the separate modern target.
 

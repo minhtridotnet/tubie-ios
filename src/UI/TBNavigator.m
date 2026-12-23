@@ -84,6 +84,7 @@
     if (!video.videoId.length) return;
     UIViewController *presenter = [self presenterFrom:controller];
     if ([presenter isKindOfClass:[TBWatchViewController class]]) {
+        [(TBWatchViewController *)presenter setPlayQueue:nil];
         [(TBWatchViewController *)presenter loadVideo:video];
         return;
     }
@@ -142,6 +143,7 @@
     if (!playlistId.length) return;
     TBPlaylist *p = [[TBPlaylist alloc] init];
     p.playlistId = playlistId;
+    p.isMix = [playlistId hasPrefix:@"RD"];
     [self openPlaylist:p from:controller];
 }
 
@@ -149,7 +151,20 @@
 {
     if (!shelf) return;
     TBGridViewController *grid;
-    if (shelf.browseId.length) {
+    if (shelf.recommendations) {
+        NSString *browseId = shelf.browseId.length ? shelf.browseId : @"FEwhat_to_watch";
+        NSString *params = shelf.params;
+        BOOL authenticated = shelf.authenticated;
+        grid = [[TBGridViewController alloc] initWithStyle:TBGridStyleVideos loader:^TBHTTPTask *(NSString *continuation, TBItemsCompletion completion) {
+            void (^done)(NSDictionary *, NSArray *, NSString *, NSError *) = ^(NSDictionary *response, NSArray *items, NSString *next, NSError *error) {
+                completion(items, next, error);
+            };
+            if (authenticated) return [TBInnertube authenticatedBrowse:browseId params:params continuation:continuation completion:done];
+            return [TBInnertube browse:browseId params:params continuation:continuation completion:done];
+        }];
+        if (shelf.continuation.length || !shelf.browseId.length) [grid beginPagedItems:shelf.items continuation:shelf.continuation rowsPerPage:4];
+        else [grid beginPagedItems:@[] continuation:nil rowsPerPage:4];
+    } else if (shelf.browseId.length) {
         NSString *browseId = shelf.browseId, *params = shelf.params;
         grid = [[TBGridViewController alloc] initWithStyle:TBGridStyleVideos loader:^TBHTTPTask *(NSString *continuation, TBItemsCompletion completion) {
             return [TBInnertube browse:browseId params:params continuation:continuation completion:^(NSDictionary *response, NSArray *items, NSString *next, NSError *error) {
@@ -201,7 +216,21 @@
     NSMutableArray *parts = [NSMutableArray array];
     for (NSString *p in [path componentsSeparatedByString:@"/"]) if (p.length) [parts addObject:p];
     NSString *first = parts.count ? [parts[0] lowercaseString] : @"";
-    if ([first isEqualToString:@"watch"] && [query[@"v"] length]) { [self openVideoId:query[@"v"] from:controller]; return YES; }
+    if ([first isEqualToString:@"watch"] && [query[@"v"] length]) {
+        if ([query[@"list"] length]) {
+            TBPlaylist *playlist = [[TBPlaylist alloc] init];
+            playlist.playlistId = query[@"list"];
+            playlist.isMix = [playlist.playlistId hasPrefix:@"RD"];
+            playlist.seedVideoId = query[@"v"];
+            TBWatchViewController *watch = [[TBWatchViewController alloc] initWithVideo:[TBVideo videoWithId:query[@"v"]]];
+            watch.playlistToAttach = playlist;
+            UIViewController *presenter = [self presenterFrom:controller], *walker = presenter;
+            while (walker && ![self isPlayer:walker]) walker = walker.presentingViewController;
+            if (walker) [self replacePlayerWith:watch];
+            else [self presentPlayer:watch from:controller];
+        } else [self openVideoId:query[@"v"] from:controller];
+        return YES;
+    }
     if (([first isEqualToString:@"shorts"] || [first isEqualToString:@"embed"] || [first isEqualToString:@"v"] || [first isEqualToString:@"live"]) && parts.count > 1) {
         if ([first isEqualToString:@"shorts"]) {
             TBVideo *v = [TBVideo videoWithId:parts[1]];

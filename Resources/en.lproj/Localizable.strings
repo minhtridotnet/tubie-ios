@@ -69,3 +69,12 @@
 "Fill" = "Fill";
 "Unavailable" = "Unavailable";
 "Comments are unavailable." = "Comments are unavailable.";
+
+"Up next in %ld" = "Up next in %ld";
+"On (playlist)" = "On (playlist)";
+"Mix" = "Mix";
+"This Mix could not be loaded." = "This Mix could not be loaded.";
+"Read more" = "Read more";
+"Back to comments" = "Back to comments";
+"The MP4 stream is unavailable." = "The MP4 stream is unavailable.";
+"Loading..." = "Loading...";

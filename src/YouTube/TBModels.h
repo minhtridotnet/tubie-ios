@@ -63,6 +63,9 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @end
 
 @interface TBPlaylist : NSObject
+@property (nonatomic) BOOL isMix;
+@property (nonatomic, copy) NSString *seedVideoId;
+@property (nonatomic, copy) NSString *playlistParams;
 @property (nonatomic, copy) NSString *playlistId;           // "PL..." (without the "VL" browse prefix)
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *thumbnailURL;
@@ -210,6 +213,9 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 
 // A row of items with a title (the explore page)
 @interface TBShelf : NSObject
+@property (nonatomic, copy) NSString *continuation;
+@property (nonatomic) BOOL authenticated;
+@property (nonatomic) BOOL recommendations;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, strong) NSArray *items;
 @property (nonatomic, copy) NSString *browseId;            // where "more" leads (optional)

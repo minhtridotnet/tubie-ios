@@ -32,7 +32,7 @@
 + (CGFloat)screenScale;
 
 // App
-+ (NSString *)appVersion;                                   // "0.5.8 (0.5.8)"
++ (NSString *)appVersion;                                   // release version and short source revision
 + (NSString *)cachesPath;
 + (NSString *)documentsPath;
 + (void)alertWithTitle:(NSString *)title message:(NSString *)message;

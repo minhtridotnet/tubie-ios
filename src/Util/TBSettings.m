@@ -1,5 +1,6 @@
 #import "TBSettings.h"
 #import "TBCommon.h"
+#import "TBUtils.h"
 
 NSString * const TBQualityAuto = @"auto";
 
@@ -25,18 +26,23 @@ NSString * const TBQualityAuto = @"auto";
 {
     if (![DEF objectForKey:@"commentGIFMode"] && [DEF objectForKey:@"commentGIFsEnabled"])
         [DEF setInteger:[DEF boolForKey:@"commentGIFsEnabled"] ? TBCommentGIFStatic : TBCommentGIFOff forKey:@"commentGIFMode"];
+    if ([DEF boolForKey:@"progressiveOnly"]) {
+        [DEF setObject:@"360" forKey:@"preferredQuality"];
+        [DEF removeObjectForKey:@"progressiveOnly"];
+    }
+    NSString *model = [TBUtils deviceModel];
+    BOOL veryOld = [model isEqualToString:@"iPhone2,1"] || [model isEqualToString:@"iPod3,1"];
     [DEF registerDefaults:@{
         @"darkTheme": @NO,
-        @"preferredQuality": TBQualityAuto,
+        @"preferredQuality": veryOld ? @"360" : TBQualityAuto,
         @"backgroundAudio": @YES,
         @"keepScreenOn": @YES,
         @"autoplayNext": @NO,
-        @"progressiveOnly": @NO,
         @"playbackRate": @1.0f,
         @"centeredControls": @YES,
         @"cinemaMode": @NO,
-        @"thumbnailQuality": @0,
-        @"commentGIFMode": @(TBCommentGIFOff),
+        @"thumbnailQuality": @([TBUtils screenScale] > 1.0 ? 1 : 0),
+        @"commentGIFMode": @([TBUtils physicalMemoryMB] >= 900 ? TBCommentGIFStatic : TBCommentGIFOff),
         @"volumeBrightnessGesture": @YES,
         @"twoFingerTapGesture": @YES,
         @"skipGesture": @YES,
@@ -86,9 +92,6 @@ NSString * const TBQualityAuto = @"auto";
 
 + (BOOL)autoplayNext { return [DEF boolForKey:@"autoplayNext"]; }
 + (void)setAutoplayNext:(BOOL)value { [DEF setBool:value forKey:@"autoplayNext"]; [self notify]; }
-
-+ (BOOL)progressiveOnly { return [DEF boolForKey:@"progressiveOnly"]; }
-+ (void)setProgressiveOnly:(BOOL)value { [DEF setBool:value forKey:@"progressiveOnly"]; [self notify]; }
 
 + (float)playbackRate
 {

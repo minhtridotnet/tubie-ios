@@ -332,7 +332,10 @@ static BOOL TBCodePointHasNoGlyph(UTF32Char c)
 + (NSString *)appVersion
 {
     NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
-    return [NSString stringWithFormat:@"%@ (%@)", info[@"CFBundleShortVersionString"] ?: @"0", info[@"CFBundleVersion"] ?: @"0"];
+    NSString *version = info[@"CFBundleShortVersionString"] ?: @"0";
+    NSString *path = [[NSBundle mainBundle] pathForResource:@"BuildRevision" ofType:@"txt"];
+    NSString *revision = path.length ? [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
+    return revision.length ? [NSString stringWithFormat:@"%@ (%@)", version, revision] : version;
 }
 
 + (NSString *)ensureDirectory:(NSString *)path

@@ -173,15 +173,15 @@ static const CGFloat kRowThumbWidth = 136;
 {
     TBTheme *t = [TBTheme shared];
     self.card = card;
-    self.titleLabel.text = playlist.title.length ? playlist.title : L(@"Playlist");
+    self.titleLabel.text = playlist.title.length ? playlist.title : (playlist.isMix ? L(@"Mix") : L(@"Playlist"));
     NSMutableArray *parts = [NSMutableArray array];
     if (playlist.ownerName.length) [parts addObject:playlist.ownerName];
-    [parts addObject:L(@"Playlist")];
+    [parts addObject:(playlist.isMix ? L(@"Mix") : L(@"Playlist"))];
     self.metaLabel.text = [parts componentsJoinedByString:@" · "];
     self.showsAvatar = NO;
     self.avatar.hidden = YES;
     [self.thumbnail setImageURL:playlist.thumbnailURL placeholder:[t thumbnailPlaceholder]];
-    [self.lengthPill setText:playlist.videoCountText.length ? playlist.videoCountText : L(@"Playlist") image:[t darkPillImage]];
+    [self.lengthPill setText:playlist.videoCountText.length ? playlist.videoCountText : (playlist.isMix ? L(@"Mix") : L(@"Playlist")) image:[t darkPillImage]];
     [self.livePill setText:nil image:nil];
     self.progress = 0;
     self.progressTrack.hidden = YES;
@@ -530,9 +530,9 @@ static const CGFloat kRowThumbWidth = 136;
     [self applyTheme];
     TBTheme *t = [TBTheme shared];
     [self.thumbnail setImageURL:playlist.thumbnailURL placeholder:[t thumbnailPlaceholder]];
-    [self.lengthPill setText:playlist.videoCountText.length ? playlist.videoCountText : L(@"Playlist") image:[t darkPillImage]];
-    self.titleLabel.text = playlist.title.length ? playlist.title : L(@"Playlist");
-    self.metaLabel.text = playlist.ownerName.length ? [NSString stringWithFormat:@"%@ · %@", playlist.ownerName, L(@"Playlist")] : L(@"Playlist");
+    [self.lengthPill setText:playlist.videoCountText.length ? playlist.videoCountText : (playlist.isMix ? L(@"Mix") : L(@"Playlist")) image:[t darkPillImage]];
+    self.titleLabel.text = playlist.title.length ? playlist.title : (playlist.isMix ? L(@"Mix") : L(@"Playlist"));
+    self.metaLabel.text = playlist.ownerName.length ? [NSString stringWithFormat:@"%@ · %@", playlist.ownerName, (playlist.isMix ? L(@"Mix") : L(@"Playlist"))] : (playlist.isMix ? L(@"Mix") : L(@"Playlist"));
     self.progress = 0;
     self.progressTrack.hidden = YES;
     [self setNeedsLayout];
@@ -563,6 +563,8 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, strong) TBImageView *avatar;
 @property (nonatomic, strong) UILabel *authorLabel;
 @property (nonatomic, strong) TBLinkLabel *bodyLabel;
+@property (nonatomic, strong) UIButton *readMoreButton;
+@property (nonatomic) BOOL expandedText;
 @property (nonatomic, strong) UILabel *footerLabel;
 @property (nonatomic, strong) UIImageView *mediaPreview;
 @property (nonatomic, strong) UILabel *mediaPlaceholder;
@@ -611,13 +613,15 @@ static const CGFloat kRowThumbWidth = 136;
     return width - (12 + indent + size + 10) - 12 - (accessory ? 40 : 0);
 }
 
-+ (CGFloat)heightForComment:(id)comment width:(CGFloat)width
++ (CGFloat)heightForComment:(id)comment width:(CGFloat)width expanded:(BOOL)expanded
 {
     NSString *text = [self displayTextForComment:comment];
     BOOL reply = [[comment valueForKey:@"isReply"] boolValue];
     BOOL accessory = !reply && [[comment valueForKey:@"replyCount"] integerValue] > 0;
     CGFloat textWidth = [self textWidthForCellWidth:width reply:reply accessory:accessory];
-    CGFloat textHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:0];
+    CGFloat textHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:expanded ? 0 : 4];
+    CGFloat fullHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:0];
+    if (!expanded && fullHeight > textHeight + 0.5) textHeight += 22;
     CGFloat mediaHeight = [[comment valueForKey:@"hasMediaAttachment"] boolValue] ? 104 : 0;
     return MAX(66, 10 + 18 + 2 + textHeight + mediaHeight + 4 + 16 + 10);
 }
@@ -645,6 +649,13 @@ static const CGFloat kRowThumbWidth = 136;
             if (s.onLink) s.onLink(url, label);
         };
         [self.contentView addSubview:_bodyLabel];
+        _readMoreButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        _readMoreButton.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+        _readMoreButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        [_readMoreButton setTitle:L(@"Read more") forState:UIControlStateNormal];
+        [_readMoreButton addTarget:self action:@selector(readMoreTapped) forControlEvents:UIControlEventTouchUpInside];
+        _readMoreButton.hidden = YES;
+        [self.contentView addSubview:_readMoreButton];
         _mediaPreview = [[UIImageView alloc] initWithFrame:CGRectZero];
         _mediaPreview.contentMode = UIViewContentModeScaleAspectFit;
         _mediaPreview.clipsToBounds = YES;
@@ -734,8 +745,12 @@ static const CGFloat kRowThumbWidth = 136;
     [self clearMediaPreview];
 }
 
-- (void)configureWithComment:(id)comment
+- (void)readMoreTapped { if (self.onReadMore) self.onReadMore(); }
+
+- (void)configureWithComment:(id)comment expanded:(BOOL)expanded
 {
+    self.expandedText = expanded;
+    self.bodyLabel.numberOfLines = expanded ? 0 : 4;
     TBTheme *t = [TBTheme shared];
     [t styleCell:self];
     NSString *author = [comment valueForKey:@"authorName"] ?: @"";
@@ -750,6 +765,7 @@ static const CGFloat kRowThumbWidth = 136;
     [self.bodyLabel setText:[TBCommentCell displayTextForComment:comment] knownLinks:[comment valueForKey:@"textLinks"]];
     self.bodyLabel.textColor = [t primaryTextColor];
     self.bodyLabel.linkColor = [t linkColor];
+    [self.readMoreButton setTitleColor:[t linkColor] forState:UIControlStateNormal];
     [self clearMediaPreview];
     self.hasMediaAttachment = [[comment valueForKey:@"hasMediaAttachment"] boolValue];
     self.mediaMode = [TBSettings commentGIFMode];
@@ -790,9 +806,15 @@ static const CGFloat kRowThumbWidth = 136;
     UIEdgeInsets safe = TBSafeAreaInsets(self);
     CGFloat w = [TBCommentCell textWidthForCellWidth:self.bounds.size.width - safe.left - safe.right reply:reply accessory:self.accessoryType != UITableViewCellAccessoryNone || self.accessoryView != nil];
     self.authorLabel.frame = CGRectMake(x, 10, w, 16);
-    CGFloat textHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:0];
+    CGFloat textHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:self.expandedText ? 0 : 4];
+    CGFloat fullHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:0];
     self.bodyLabel.frame = CGRectMake(x, 28, w, textHeight);
     CGFloat bottom = CGRectGetMaxY(self.bodyLabel.frame);
+    self.readMoreButton.hidden = self.expandedText || fullHeight <= textHeight + 0.5;
+    if (!self.readMoreButton.hidden) {
+        self.readMoreButton.frame = CGRectMake(x, bottom, w, 22);
+        bottom += 22;
+    }
     if (self.hasMediaAttachment) {
         CGRect mediaFrame = CGRectMake(x, bottom + 4, MIN(160, MAX(0, w)), 100);
         self.mediaPreview.frame = self.mediaPlaceholder.frame = mediaFrame;

@@ -26,7 +26,7 @@ jobs:
         run: |
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube -Isrc/Net tools/check_playback.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Net/TBRemux.m -o /tmp/check-playback
           /tmp/check-playback
-          clang -fobjc-arc -g -fsanitize=address,undefined -Wno-incomplete-implementation -framework Foundation -Isrc/YouTube -Isrc/Net -Isrc/Util tools/check_playback_request.m src/YouTube/TBPlaybackRequest.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Util/TBPlaybackLog.m -o /tmp/check-playback-request
+          clang -fobjc-arc -g -fsanitize=address,undefined -Wno-incomplete-implementation -framework Foundation -Isrc/YouTube -Isrc/Net -Isrc/Util tools/check_playback_request.m src/YouTube/TBPlaybackRequest.m src/YouTube/TBPlayerClient.m src/YouTube/TBMediaSelection.m src/YouTube/TBResolver.m src/YouTube/TBPlaybackModels.m src/Util/TBPlaybackLog.m src/YouTube/TBWatchQueue.m -o /tmp/check-playback-request
           /tmp/check-playback-request
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_studio.m src/YouTube/TBStudioReports.m -o /tmp/check-studio
           /tmp/check-studio
@@ -159,6 +159,7 @@ jobs:
           mkdir -p Resources/licenses
           curl -fsSL https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/MPL-2.0.txt -o Resources/licenses/Mozilla-MPL-2.0.txt
           python3 tools/generate_licenses.py
+          python3 tools/generate_revision.py
 
       - name: Generate icons and launch images
         run: |
@@ -241,6 +242,7 @@ jobs:
             test -s "$APP/licenses/$name"
           done
           test -s "$APP/cacert.pem"
+          test "$(tr -d '\r\n' < "$APP/BuildRevision.txt")" = "${GITHUB_SHA:0:7}"
           python3 - "$APP/Info.plist" <<'PY'
           import plistlib
           import sys

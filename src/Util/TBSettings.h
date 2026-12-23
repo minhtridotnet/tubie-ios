@@ -24,8 +24,6 @@ typedef NS_ENUM(NSInteger, TBCommentGIFMode) { TBCommentGIFOff, TBCommentGIFStat
 + (void)setKeepScreenOn:(BOOL)value;
 + (BOOL)autoplayNext;               // the first related video follows when one ends
 + (void)setAutoplayNext:(BOOL)value;
-+ (BOOL)progressiveOnly;            // 360p MP4 instead of HLS (a way out should HLS fail on a device)
-+ (void)setProgressiveOnly:(BOOL)value;
 + (float)playbackRate;              // the speed picked in the player (0.5-2), kept for the next videos; 1 = normal
 + (void)setPlaybackRate:(float)value;
 + (BOOL)cinemaMode;

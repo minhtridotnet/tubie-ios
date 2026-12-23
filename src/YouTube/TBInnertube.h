@@ -52,6 +52,10 @@ extern NSString * const TBBrowseLive;
 // A channel id for a handle or a URL (youtube.com/@name, /c/name, /user/name)
 + (TBHTTPTask *)resolveURL:(NSString *)url completion:(void (^)(NSString *channelId, NSString *videoId, NSString *playlistId, NSError *error))completion;
 
+// Playlist/Mix page. A Mix uses watch-next instead of the normal playlist browse endpoint.
++ (TBHTTPTask *)playlistPage:(TBPlaylist *)playlist continuation:(NSString *)continuation
+              completion:(void (^)(TBPlaylist *playlist, NSArray *items, NSString *next, NSError *error))completion;
++ (TBHTTPTask *)relatedContinuation:(NSString *)continuation completion:(TBItemsCompletion)completion;
 // The watch page: details, related videos, the comments token
 + (TBHTTPTask *)watchInfo:(NSString *)videoId completion:(void (^)(TBWatchInfo *info, NSError *error))completion;
 // Comments (and replies) by continuation token

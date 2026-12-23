@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "TBModels.h"
+@class TBWatchQueue;
 
 @class TBPlaybackSession;
 
@@ -12,10 +13,11 @@
 - (instancetype)initWithSession:(TBPlaybackSession *)session;
 
 // The videos that follow this one (a playlist): "next" takes the following entry
-@property (nonatomic, strong) NSArray *queue;
-@property (nonatomic) NSUInteger queueIndex;
+@property (nonatomic, strong) TBWatchQueue *playQueue;
+@property (nonatomic, strong) TBPlaylist *playlistToAttach;
 
 - (void)loadVideo:(TBVideo *)video;
+- (void)attachPlaylist:(TBPlaylist *)playlist;
 - (void)seekToSeconds:(NSTimeInterval)seconds;
 // The speed menu's choice (0.5-2): applied now and kept for the next videos
 - (void)choosePlaybackRate:(float)rate;

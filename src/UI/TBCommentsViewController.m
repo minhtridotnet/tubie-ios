@@ -19,6 +19,15 @@
 @property (nonatomic, strong) UILabel *messageLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIActivityIndicatorView *footerSpinner;
+@property (nonatomic, strong) NSMutableSet *expandedComments;
+@property (nonatomic, strong) NSArray *savedComments;
+@property (nonatomic, copy) NSString *savedToken;
+@property (nonatomic, copy) NSString *savedNextToken;
+@property (nonatomic) CGPoint savedOffset;
+@property (nonatomic) NSUInteger generation;
+@property (nonatomic) BOOL inlineVisible;
+@property (nonatomic, strong) UIButton *backButton;
+@property (nonatomic, strong) UIButton *composeButton;
 @end
 
 @implementation TBCommentsViewController
@@ -29,6 +38,7 @@
     if (self) {
         _token = [token copy];
         _comments = [NSMutableArray array];
+        _expandedComments = [NSMutableSet set];
         self.title = title ?: L(@"Comments");
     }
     return self;
@@ -52,7 +62,7 @@
     [super viewDidLoad];
     if (self.parentComment) [self.comments addObject:self.parentComment];
 
-    if ([self canPost]) {
+    if ([self canPost] && !self.inlinePanel) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(self.replyParentId.length ? L(@"Reply") : L(@"Add")) style:UIBarButtonItemStyleBordered target:self action:@selector(composeTapped)];
     }
     self.messageLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -70,9 +80,97 @@
     self.footerSpinner.hidesWhenStopped = YES;
     self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     [self.tableView.tableFooterView addSubview:self.footerSpinner];
+    if (self.inlinePanel) {
+        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 40)];
+        self.backButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        self.backButton.frame = CGRectMake(8, 0, 180, 40);
+        self.backButton.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+        self.backButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        [self.backButton setTitle:L(@"Back to comments") forState:UIControlStateNormal];
+        [self.backButton addTarget:self action:@selector(backToComments) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:self.backButton];
+        self.composeButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        self.composeButton.frame = CGRectMake(224, 0, 88, 40);
+        self.composeButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        self.composeButton.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+        [self.composeButton addTarget:self action:@selector(composeTapped) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:self.composeButton];
+        self.tableView.tableHeaderView = header;
+        [self updateInlineHeader];
+    }
     [self applyTheme];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyTheme) name:TBThemeDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(commentSettingsChanged) name:TBSettingsDidChangeNotification object:nil];
+}
+
+- (void)updateInlineHeader
+{
+    if (!self.inlinePanel) return;
+    self.backButton.hidden = !self.parentComment;
+    self.composeButton.hidden = ![self canPost];
+    [self.backButton setTitleColor:[[TBTheme shared] linkColor] forState:UIControlStateNormal];
+    [self.composeButton setTitleColor:[[TBTheme shared] linkColor] forState:UIControlStateNormal];
+    [self.composeButton setTitle:self.parentComment ? L(@"Reply") : L(@"Add") forState:UIControlStateNormal];
+}
+
+- (void)showInlinePanel
+{
+    self.inlineVisible = YES;
+    [self view];
+    [self updateInlineHeader];
+    if (!self.loadedOnce && !self.loading) [self load];
+    for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:YES];
+}
+
+- (void)hideInlinePanel
+{
+    self.inlineVisible = NO;
+    for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:NO];
+}
+
+- (void)backToComments
+{
+    if (!self.parentComment) return;
+    self.generation++;
+    [self.task cancel]; self.task = nil;
+    [self.postTask cancel]; self.postTask = nil;
+    self.loading = NO;
+    self.loadedOnce = YES;
+    [self.spinner stopAnimating];
+    [self.footerSpinner stopAnimating];
+    self.token = self.savedToken;
+    self.nextToken = self.savedNextToken;
+    [self.comments setArray:self.savedComments ?: @[]];
+    self.savedComments = nil;
+    self.parentComment = nil;
+    self.replyParentId = nil;
+    self.messageLabel.hidden = YES;
+    [self updateInlineHeader];
+    [self.tableView reloadData];
+    [self.tableView setContentOffset:self.savedOffset animated:NO];
+}
+
+- (void)openInlineReplies:(TBComment *)comment
+{
+    self.generation++;
+    [self.task cancel]; self.task = nil;
+    [self.postTask cancel]; self.postTask = nil;
+    self.loading = NO;
+    self.loadedOnce = NO;
+    self.savedComments = [self.comments copy];
+    self.savedToken = self.token;
+    self.savedNextToken = self.nextToken;
+    self.savedOffset = self.tableView.contentOffset;
+    self.parentComment = comment;
+    self.replyParentId = comment.commentId;
+    self.token = comment.repliesToken;
+    self.nextToken = nil;
+    self.messageLabel.hidden = YES;
+    [self.comments setArray:@[comment]];
+    [self updateInlineHeader];
+    [self.tableView reloadData];
+    [self.tableView setContentOffset:CGPointZero animated:NO];
+    [self load];
 }
 
 - (void)commentSettingsChanged { [self.tableView reloadData]; }
@@ -108,6 +206,7 @@
     self.messageLabel.textColor = [t secondaryTextColor];
     self.spinner.activityIndicatorViewStyle = [t spinnerStyle];
     self.footerSpinner.activityIndicatorViewStyle = [t spinnerStyle];
+    [self updateInlineHeader];
     [self.tableView reloadData];
 }
 
@@ -117,10 +216,11 @@
     self.loading = YES;
     if (self.parentComment) [self.footerSpinner startAnimating];
     else [self.spinner startAnimating];
+    NSUInteger generation = self.generation;
     __weak TBCommentsViewController *weakSelf = self;
     self.task = [TBInnertube comments:self.token completion:^(NSArray *comments, NSString *continuation, NSString *countText, NSError *error) {
         TBCommentsViewController *s = weakSelf;
-        if (!s) return;
+        if (!s || s.generation != generation) return;
         s.loading = NO;
         s.loadedOnce = YES;
         s.task = nil;
@@ -155,10 +255,11 @@
     if (self.loading || !self.nextToken.length) return;
     self.loading = YES;
     [self.footerSpinner startAnimating];
+    NSUInteger generation = self.generation;
     __weak TBCommentsViewController *weakSelf = self;
     self.task = [TBInnertube comments:self.nextToken completion:^(NSArray *comments, NSString *continuation, NSString *countText, NSError *error) {
         TBCommentsViewController *s = weakSelf;
-        if (!s) return;
+        if (!s || s.generation != generation) return;
         s.loading = NO;
         s.task = nil;
         [s.footerSpinner stopAnimating];
@@ -182,7 +283,9 @@
 {
     // (on iOS 11+ the table keeps the cells' content clear of the notch, which narrows the text)
     UIEdgeInsets safe = TBSafeAreaInsets(tableView);
-    return [TBCommentCell heightForComment:self.comments[(NSUInteger)indexPath.row] width:tableView.bounds.size.width - safe.left - safe.right];
+    TBComment *comment = self.comments[(NSUInteger)indexPath.row];
+    BOOL expanded = comment == self.parentComment || [self.expandedComments containsObject:comment.commentId.length ? (id)comment.commentId : comment];
+    return [TBCommentCell heightForComment:comment width:tableView.bounds.size.width - safe.left - safe.right expanded:expanded];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -190,10 +293,20 @@
     TBCommentCell *cell = [tableView dequeueReusableCellWithIdentifier:[TBCommentCell reuseIdentifier]];
     if (!cell) cell = [[TBCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:[TBCommentCell reuseIdentifier]];
     TBComment *comment = self.comments[(NSUInteger)indexPath.row];
-    [cell configureWithComment:comment];
+    BOOL expanded = comment == self.parentComment || [self.expandedComments containsObject:comment.commentId.length ? (id)comment.commentId : comment];
+    [cell configureWithComment:comment expanded:expanded];
     if (comment == self.parentComment) [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:NO];
     __weak TBCommentsViewController *weakSelf = self;
-    cell.onLink = ^(NSString *url, UIView *anchor) { [TBNavigator openLink:[NSURL URLWithString:url] from:weakSelf anchor:anchor]; };
+    cell.onLink = ^(NSString *url, UIView *anchor) {
+        TBCommentsViewController *s = weakSelf;
+        [TBNavigator openLink:[NSURL URLWithString:url] from:s.inlinePanel ? s.parentViewController : s anchor:anchor];
+    };
+    cell.onReadMore = ^{
+        TBCommentsViewController *s = weakSelf;
+        [s.expandedComments addObject:comment.commentId.length ? (id)comment.commentId : comment];
+        NSUInteger row = [s.comments indexOfObjectIdenticalTo:comment];
+        if (row != NSNotFound) [s.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]] withRowAnimation:UITableViewRowAnimationNone];
+    };
     return cell;
 }
 
@@ -202,12 +315,13 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     TBComment *comment = self.comments[(NSUInteger)indexPath.row];
     if (comment != self.parentComment && comment.repliesToken.length) {
+        if (self.inlinePanel) { [self openInlineReplies:comment]; return; }
         TBCommentsViewController *replies = [[TBCommentsViewController alloc] initWithToken:comment.repliesToken title:L(@"Replies")];
         replies.parentComment = comment;
         replies.replyParentId = comment.commentId;   // (a signed-in account can reply here)
         [self.navigationController pushViewController:replies animated:YES];
     } else if (comment.authorChannelId.length) {
-        [TBNavigator openChannelId:comment.authorChannelId from:self];
+        [TBNavigator openChannelId:comment.authorChannelId from:self.inlinePanel ? self.parentViewController : self];
     }
 }
 
@@ -227,10 +341,11 @@
     if (alertView.tag != 90 || buttonIndex == alertView.cancelButtonIndex) return;
     NSString *text = [[alertView textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!text.length) return;
+    NSUInteger generation = self.generation;
     __weak TBCommentsViewController *weakSelf = self;
     void (^done)(TBComment *, NSError *) = ^(TBComment *comment, NSError *error) {
         TBCommentsViewController *s = weakSelf;
-        if (!s) return;
+        if (!s || s.generation != generation) return;
         s.postTask = nil;
         if (error || !comment) { [TBUtils alertWithTitle:L(@"Comment") message:error.localizedDescription ?: L(@"The comment could not be posted.")]; return; }
         [s.comments insertObject:comment atIndex:s.parentComment ? 1 : 0];
@@ -245,7 +360,7 @@
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    if ([cell isKindOfClass:[TBCommentCell class]]) [(TBCommentCell *)cell setMediaPreviewVisible:YES];
+    if ([cell isKindOfClass:[TBCommentCell class]]) [(TBCommentCell *)cell setMediaPreviewVisible:!self.inlinePanel || self.inlineVisible];
     if (self.nextToken.length && !self.loading && indexPath.row >= (NSInteger)self.comments.count - 5) [self loadMore];
 }
 

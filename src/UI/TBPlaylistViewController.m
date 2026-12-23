@@ -1,3 +1,4 @@
+#import "TBWatchQueue.h"
 #import "TBPlaylistViewController.h"
 #import "TBWatchViewController.h"
 #import "TBNavigator.h"
@@ -23,17 +24,13 @@
     self = [super initWithStyle:TBGridStyleVideos loader:nil];
     if (self) {
         _playlist = playlist;
+        self.allowsRepeatedItems = !playlist.isMix && ![playlist.playlistId hasPrefix:@"RD"];
         self.title = playlist.title.length ? playlist.title : L(@"Playlist");
         self.emptyText = L(@"This playlist is empty.");
         __weak TBPlaylistViewController *weakSelf = self;
-        NSString *playlistId = playlist.playlistId;
         self.loader = ^TBHTTPTask *(NSString *continuation, TBItemsCompletion completion) {
-            if (continuation.length) {
-                return [TBInnertube browse:nil params:nil continuation:continuation completion:^(NSDictionary *response, NSArray *items, NSString *next, NSError *error) {
-                    completion(items, next, error);
-                }];
-            }
-            return [TBInnertube playlist:playlistId completion:^(TBPlaylist *loaded, NSArray *items, NSString *next, NSError *error) {
+            TBPlaylist *request = weakSelf.playlist ?: playlist;
+            return [TBInnertube playlistPage:request continuation:continuation completion:^(TBPlaylist *loaded, NSArray *items, NSString *next, NSError *error) {
                 TBPlaylistViewController *s = weakSelf;
                 if (s && loaded) {
                     if (!loaded.thumbnailURL.length) loaded.thumbnailURL = s.playlist.thumbnailURL;
@@ -143,8 +140,7 @@
     NSArray *items = self.items;
     NSUInteger index = [items indexOfObject:video];
     TBWatchViewController *watch = [[TBWatchViewController alloc] initWithVideo:video];
-    watch.queue = items;
-    watch.queueIndex = index == NSNotFound ? 0 : index;
+    watch.playQueue = [[TBWatchQueue alloc] initWithPlaylist:self.playlist items:items currentVideo:video index:index continuation:self.nextContinuation];
     watch.modalPresentationStyle = UIModalPresentationFullScreen;   // (iOS 13 and newer would present a card)
     watch.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
     [[TBNavigator presenterFrom:self] presentViewController:watch animated:YES completion:nil];
