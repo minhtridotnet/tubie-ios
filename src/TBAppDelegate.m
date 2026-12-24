@@ -142,7 +142,10 @@ static NSUInteger TBHandoffGeneration;
         NSMutableDictionary *mutableDictionary = [dictionary mutableCopy];
         mutableArray[0] = @"OK";
         mutableDictionary[@"name"] = mutableArray;
-        BOOL valid = [dictionary[@"name"][0] isEqual:@"Tubie"] && [mutableDictionary[@"name"][0] isEqual:@"OK"];
+        // Keep the receivers typed so Clang sees the iOS 5 compatibility declarations.
+        NSArray *original = dictionary[@"name"];
+        NSArray *updated = mutableDictionary[@"name"];
+        BOOL valid = [original[0] isEqual:@"Tubie"] && [updated[0] isEqual:@"OK"];
         if (!valid) TBLog(@"Foundation collection compatibility check failed");
     }
     [TBSettings registerDefaults];

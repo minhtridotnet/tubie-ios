@@ -10,7 +10,9 @@ static void TBAddMissing(Class cls, SEL destination, SEL implementation)
     class_addMethod(cls, destination, method_getImplementation(method), method_getTypeEncoding(method));
 }
 
-@implementation NSArray (TBEarlierFoundation)
+// The header declares the public selectors for the compiler. These separate
+// categories install their implementations only when Foundation lacks them.
+@implementation NSArray (TBEarlierFoundationInstaller)
 + (void)load
 {
     TBAddMissing(self, @selector(firstObject), @selector(tb_firstObject));
@@ -22,7 +24,7 @@ static void TBAddMissing(Class cls, SEL destination, SEL implementation)
 - (id)tb_firstObject { return self.count ? [self objectAtIndex:0] : nil; }
 @end
 
-@implementation NSMutableArray (TBEarlierFoundation)
+@implementation NSMutableArray (TBEarlierFoundationInstaller)
 + (void)load { TBAddMissing(self, @selector(setObject:atIndexedSubscript:), @selector(tb_setObject:atIndex:)); }
 - (void)tb_setObject:(id)object atIndex:(NSUInteger)index
 {
@@ -31,12 +33,12 @@ static void TBAddMissing(Class cls, SEL destination, SEL implementation)
 }
 @end
 
-@implementation NSDictionary (TBEarlierFoundation)
+@implementation NSDictionary (TBEarlierFoundationInstaller)
 + (void)load { TBAddMissing(self, @selector(objectForKeyedSubscript:), @selector(tb_objectForKey:)); }
 - (id)tb_objectForKey:(id)key { return [self objectForKey:key]; }
 @end
 
-@implementation NSMutableDictionary (TBEarlierFoundation)
+@implementation NSMutableDictionary (TBEarlierFoundationInstaller)
 + (void)load { TBAddMissing(self, @selector(setObject:forKeyedSubscript:), @selector(tb_setObject:forKey:)); }
 - (void)tb_setObject:(id)object forKey:(id<NSCopying>)key
 {
