@@ -1,9 +1,12 @@
 Package: com.minhtridotnet.tubie
 Name: Tubie
-Version: 0.5.10
+Version: 0.5.11
 Architecture: iphoneos-arm
 Description: YouTube client for iOS 5-10 (universal): videos, shorts, live streams, channels, playlists, comments
 Maintainer: minhtridotnet
 Author: Samcejko
 Section: Multimedia
+Conflicts: com.samcejko.tubie
+Replaces: com.samcejko.tubie
+Provides: com.samcejko.tubie
 Depends: firmware (>= 5.0), firmware (<< 11.0)

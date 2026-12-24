@@ -429,3 +429,7 @@
 "Share" = "Sdílet";
 "The language applies to Tubie and YouTube titles. The region controls explore pages. Static GIFs use less memory; large animations use a still preview." = "Jazyk platí pro Tubie a názvy na YouTube. Oblast určuje obsah stránek pro objevování. Statické GIFy zabírají méně paměti; velké animace používají statický náhled.";
 "This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\"." = "Toto zařízení dekóduje H.264 až do 1080p při 30 snímcích za sekundu; vyšší kvality nejsou v režimu „Automaticky“ použity.";
+"Could not save the account in the Keychain." = "Účet se nepodařilo uložit do klíčenky.";
+"Use a TVs and Limited Input devices client with YouTube Data API v3 enabled." = "Použijte klienta pro televizory a zařízení s omezeným vstupem se zapnutým YouTube Data API v3.";
+"Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project." = "Přihlaste se pomocí klienta Google pro televizory a zařízení s omezeným vstupem. V jeho projektu zapněte YouTube Data API v3.";
+"Google client ID and secret" = "ID a tajný klíč klienta Google";

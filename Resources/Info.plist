@@ -25,9 +25,9 @@
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.5.10</string>
+	<string>0.5.11</string>
 	<key>CFBundleVersion</key>
-	<string>0.5.10</string>
+	<string>0.5.11</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>

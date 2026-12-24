@@ -10,6 +10,8 @@ static const NSTimeInterval TBRemuxMaxSeconds = 55;
 
 typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
     TBHLSNextClient,
+    TBHLSLongVideoFallback,
+    TBHLSLongResolverFallback,
     TBHLSNextDeferred,
     TBHLSResolverFallback
 };
@@ -34,6 +36,9 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic, copy) NSSet *failedSelections;
 @property (nonatomic, strong) TBPlaybackSource *deferredAudioSource;
 @property (nonatomic) NSUInteger clientIndex;
+@property (nonatomic) TBClient longVideoClient;
+@property (nonatomic, strong) TBPlayerInfo *triedLongHLS;
+@property (nonatomic) NSTimeInterval started;
 @property (nonatomic) NSUInteger deferredIndex;
 @property (nonatomic) NSUInteger operation;
 @property (nonatomic, strong) NSMutableArray *clients;
@@ -51,6 +56,7 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 - (void)beginRecordingLookup;
 - (void)askNextClient;
 - (void)askResolver;
+- (void)tryResolverProgressive:(TBPlayerInfo *)info;
 - (void)finishNativeFallback;
 - (void)finishError;
 - (void)considerResolverAlternatives:(TBPlayerInfo *)info;
@@ -128,6 +134,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 {
     TBPlaybackRequest *request = [[self alloc] init];
     request.videoId = videoId;
+    request.started = [NSDate timeIntervalSinceReferenceDate];
     request.resolverURL = resolverURL;
     request.clients = [clients mutableCopy];
     request.deferredHLS = [NSMutableArray array];
@@ -188,6 +195,8 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     self.inner = nil;
     self.outer = nil;
     task.cancelBlock = nil;
+    TBPlaybackLog(@"Playback lookup %@: %.2f s, %@, %lu clients", self.videoId,
+                  [NSDate timeIntervalSinceReferenceDate] - self.started, source ? source.selectionKey : @"failed", (unsigned long)self.clientIndex);
     if (!task.isCancelled && completion) completion(source, error);
 }
 
@@ -248,7 +257,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 
 - (BOOL)tryRemux:(TBPlayerInfo *)info
 {
-    if (self.mp4Only || !info || self.recordingOnly) return NO;
+    if (self.mp4Only || !info || self.recordingOnly || info.lengthSeconds >= 3600) return NO;
     NSString *key = [self keyForInfo:info kind:@"dash"];
     if ([self.failedSelections containsObject:key]) return NO;
     NSArray *variants = [TBPlayback remuxVariantsForInfo:info];
@@ -287,7 +296,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 
 - (NSArray *)remainingRecordingVariants:(NSArray *)variants key:(NSString *)key
 {
-    if (!self.recordingOnly) return variants;
+    if (!self.recordingOnly && self.recordingDuration <= 0) return variants;
     NSMutableArray *remaining = [NSMutableArray array];
     for (TBVariant *v in variants) if (![self.failedSelections containsObject:TBRecordingVariantKey(key, v)]) [remaining addObject:v];
     return remaining;
@@ -348,6 +357,8 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 {
     switch (action) {
         case TBHLSNextClient: [self askNextClient]; break;
+        case TBHLSLongVideoFallback: [self tryProgressive:info client:self.longVideoClient index:0]; break;
+        case TBHLSLongResolverFallback: [self tryResolverProgressive:info]; break;
         case TBHLSNextDeferred: [self finishNativeFallback]; break;
         case TBHLSResolverFallback: [self considerResolverAlternatives:info]; break;
     }
@@ -362,7 +373,8 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         return;
     }
     NSUInteger operation = ++self.operation;
-    TBHTTPTask *task = [TBPlayback fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent recording:self.recordingOnly duration:self.recordingDuration completion:^(NSArray *variants, NSArray *audio, NSError *error) {
+    NSTimeInterval expected = self.recordingOnly ? self.recordingDuration : (info.isLive || self.knownLive ? 0 : info.lengthSeconds);
+    TBHTTPTask *task = [TBPlayback fetchMaster:info.hlsManifestURL userAgent:info.mediaUserAgent recording:self.recordingOnly duration:expected completion:^(NSArray *variants, NSArray *audio, NSError *error) {
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
         variants = [self remainingRecordingVariants:variants key:key];
@@ -376,6 +388,11 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         self.source.variants = variants;
         self.source.audioRenditions = audio;
         TBAudioRank rank = [(TBVariant *)variants.firstObject audioRank];
+        if ((action == TBHLSLongVideoFallback || action == TBHLSLongResolverFallback) && rank < info.progressiveAudioRank) {
+            self.source = [[TBPlaybackSource alloc] init];
+            [self continueAfterHLS:info action:action];
+            return;
+        }
         if (info.progressiveAudioRank < rank) self.source.progressiveURL = nil;
         if (![self acceptSourceWithRank:rank key:key]) [self continueAfterHLS:info action:action];
     }];
@@ -399,6 +416,14 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         [self tryNextRecordingDash];
         return;
     }
+    if (!self.mp4Only && self.dashInfo.lengthSeconds >= 3600 && self.dashInfo.dashAudio) {
+        // Long native DASH is only safe after the same full-index and tail checks as an archive.
+        self.recordingDuration = self.dashInfo.lengthSeconds;
+        self.hasFinishedDuration = YES;
+        [self.archiveDashInfos addObject:self.dashInfo];
+        [self tryNextRecordingDash];
+        return;
+    }
     [self finishError];
 }
 
@@ -409,6 +434,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         if (!self.mp4Only && TBRecordingCandidate(info) && info.dashVideo.count && info.dashAudio) [self.archiveDashInfos addObject:info];
     } else {
         if ([self tryRemux:info]) return;
+        if (!self.mp4Only && info.lengthSeconds >= 3600 && info.dashVideo.count && info.dashAudio) self.dashInfo = info;
         if (!self.mp4Only && [TBPlayback patchDashFormatsIn:self.dashInfo withResolverFormats:self.resolverFormats] && [self tryRemux:self.dashInfo]) return;
     }
     TBPlaybackLog(@"Resolver: no usable formats for %@", self.videoId);
@@ -444,25 +470,35 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
             self.recordingDuration = self.hasFinishedDuration ? MAX(self.recordingDuration, info.lengthSeconds) : info.lengthSeconds;
             self.hasFinishedDuration = YES;
         }
-        if (info.progressiveURL.length && !info.isLive) {
-            TBProgressiveFormat *candidate = info.progressiveCandidates.firstObject;
-            NSString *key = [self keyForProgressive:candidate info:info];
-            if (info.progressiveAudioRank >= self.minimumAudioRank && ![self.failedSelections containsObject:key] &&
-                (!self.recordingOnly || candidate.duration <= 0 || [TBMediaSelection duration:candidate.duration coversRecording:self.recordingDuration])) {
-                [self useInfo:info];
-                if ([self acceptSourceWithRank:info.progressiveAudioRank key:key]) return;
-            }
-            info.progressiveURL = nil;
-            info.progressiveHeight = 0;
-        }
-        if (!self.mp4Only && info.hlsManifestURL.length) {
+        if (!self.mp4Only && !self.preferProgressive && !info.isLive && info.hlsManifestURL.length && info.progressiveURL.length &&
+            MAX(info.lengthSeconds, self.recordingDuration) >= 3600) {
+            self.triedLongHLS = info;
             if (!info.mediaUserAgent.length) info.mediaUserAgent = [TBPlayerClient userAgentForClient:TBClientIOS];
-            [self loadHLS:info onFailure:TBHLSResolverFallback];
-        } else {
-            [self considerResolverAlternatives:info];
-        }
+            [self loadHLS:info onFailure:TBHLSLongResolverFallback];
+        } else [self tryResolverProgressive:info];
     }];
     [self keepTask:task operation:operation];
+}
+
+- (void)tryResolverProgressive:(TBPlayerInfo *)info
+{
+    if (info.progressiveURL.length && !info.isLive) {
+        TBProgressiveFormat *candidate = info.progressiveCandidates.firstObject;
+        NSString *key = [self keyForProgressive:candidate info:info];
+        if (info.progressiveAudioRank >= self.minimumAudioRank && ![self.failedSelections containsObject:key] &&
+            (!self.recordingOnly || candidate.duration <= 0 || [TBMediaSelection duration:candidate.duration coversRecording:self.recordingDuration])) {
+            [self useInfo:info];
+            if ([self acceptSourceWithRank:info.progressiveAudioRank key:key]) return;
+        }
+        info.progressiveURL = nil;
+        info.progressiveHeight = 0;
+    }
+    if (!self.mp4Only && info.hlsManifestURL.length && self.triedLongHLS != info) {
+        if (!info.mediaUserAgent.length) info.mediaUserAgent = [TBPlayerClient userAgentForClient:TBClientIOS];
+        [self loadHLS:info onFailure:TBHLSResolverFallback];
+    } else {
+        [self considerResolverAlternatives:info];
+    }
 }
 
 - (void)considerAlternatives:(TBPlayerInfo *)info client:(TBClient)client
@@ -477,7 +513,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
             self.nativeRemuxAllowed = allowed;
         }
     }
-    if (!self.mp4Only && info.hlsManifestURL.length) {
+    if (!self.mp4Only && info.hlsManifestURL.length && self.triedLongHLS != info) {
         if (!self.preferProgressive || info.isLive || self.knownLive || self.recordingOnly) {
             [self loadHLS:info onFailure:TBHLSNextClient];
             return;
@@ -513,12 +549,15 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         self.inner = nil;
         NSString *type = [responseHeaders[@"content-type"] lowercaseString];
         if (status == 401 || status == 403 || status == 404 || status == 410 || [type hasPrefix:@"text/html"] ||
-            (self.recordingOnly && (status == 429 || status >= 500))) {
+            (self.recordingOnly && (status == 429 || status >= 500)) ||
+            (MAX(info.lengthSeconds, self.recordingDuration) >= 3600 && (error || (status != 200 && status != 206)))) {
             TBPlaybackLog(@"Playback: direct MP4 refused (HTTP %ld), trying fallback", (long)status);
             [self tryProgressive:info client:client index:index + 1];
             return;
         }
         [self useInfo:info];
+        self.source.variants = nil;
+        self.source.audioRenditions = nil;
         if (![self acceptSourceWithRank:candidate.audioRank key:key]) {
             if (self.mp4Only) [self tryProgressive:info client:client index:index + 1];
             else [self considerAlternatives:info client:client];
@@ -579,7 +618,12 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
             legacy.audioRank = info.progressiveAudioRank;
             info.progressiveCandidates = @[legacy];
         }
-        [self tryProgressive:info client:client index:0];
+        if (!self.mp4Only && !self.preferProgressive && info.hlsManifestURL.length &&
+            MAX(info.lengthSeconds, self.recordingDuration) >= 3600) {
+            self.triedLongHLS = info;
+            self.longVideoClient = client;
+            [self loadHLS:info onFailure:TBHLSLongVideoFallback];
+        } else [self tryProgressive:info client:client index:0];
     } else [self considerAlternatives:info client:client];
 }
 

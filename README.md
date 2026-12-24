@@ -4,7 +4,7 @@ Originally created by **Samcejko**. Maintained by **minhtridotnet**, starting wi
 
 **A YouTube client for jailbroken iOS 5–10.** The YouTube that shipped with iOS 6 stopped working years ago and the
 website no longer loads in its Safari; Tubie brings the content back in the look of the system itself. A second
-build of the same sources runs on **64-bit devices with iOS 14–17** (iPhone X and newer: rootless jailbreaks and
+build of the same sources runs on **64-bit devices with iOS 14–17** (rootless jailbreaks and
 TrollStore), with the same iOS 6 look.
 
 ## Features
@@ -30,13 +30,13 @@ TrollStore), with the same iOS 6 look.
 - Light and dark theme in the iOS 6 style, English and Czech
 - Own TLS 1.2 stack (Mbed TLS) and HTTP client: YouTube's servers only accept ciphers iOS 6 never had
 
-Hardware tested on an iPad 2 with iOS 6.1.3 and an iPhone X with iOS 16.7.16. The ARMv7 build targets iOS 5.0–10.x; iOS 5 and iOS 7–10 have not yet been tested on physical hardware.
+Hardware tested on an iPad 2 with iOS 6.1.3 and an iPhone X with iOS 16.7.16. The classic build targets iOS 5.0–10.x. The new arm64 slice and the iOS 14.4.1 launch changes await device testing.
 
 iOS 5 uses the bundled PSTCollectionView grid and a pull-to-refresh fallback. Earlier table-cell reuse, image stretching and rotation APIs keep the same layout and classic iOS 6 artwork.
 
 ## How it works
 
-Browsing uses YouTube's InnerTube API. Playback tries current client profiles, preferring direct H.264/AAC MP4 when available. Compatible HLS, adaptive MP4 and the configured resolver provide additional playback options. The default resolver is `http://192.168.1.100:8730/yt`; it receives video IDs, not your Google account token. You can change or disable it in Settings.
+Browsing uses YouTube's InnerTube API. Playback tries current client profiles, preferring direct H.264/AAC MP4 for shorter videos and compatible HLS for videos of an hour or longer. Compatible HLS, adaptive MP4 and the configured resolver provide additional playback options. The optional resolver receives video IDs and can be configured in Settings.
 
 The local media proxy provides modern TLS and converts H.264/AAC adaptive MP4 fragments into streams the iOS 6 player can decode. Rich resolver metadata can provide complete tracks even after a native bot-check response. Playback still depends on YouTube allowing the server to access that video; account sign-in alone does not guarantee that every playback check will pass.
 
@@ -48,7 +48,7 @@ On iOS 6, changing HLS speed requires a progressive MP4 fallback, when available
 
 ### Account and Studio
 
-Sign-in uses a device code and, with the optional built-in TV configuration, a QR code. Public builds start with empty OAuth defaults. Configure your own authorized Google device-flow client ID and secret in Account settings. Tokens and custom client credentials stay in the device Keychain. See [BUILD-LOCAL.md](BUILD-LOCAL.md) for private-build configuration.
+Sign-in uses a device code and, with the optional built-in TV configuration, a QR code. Public builds start with empty OAuth defaults. In Google Cloud, enable YouTube Data API v3 and create a TVs and Limited Input devices OAuth client. Enter its ID and secret under Settings → Account → Sign in with Google. Tokens and custom client credentials stay in the device Keychain. See [BUILD-LOCAL.md](BUILD-LOCAL.md) for private-build configuration.
 
 Library → Studio shows read-only channel information and Analytics for 7, 28 or 90 days, daily views and top videos. Top videos open their own Analytics dashboard. More reports includes countries, devices, operating systems, traffic sources, content types and playback locations. The daily graph switches between views, watch minutes and net subscribers; tap a bar for exact values. Period comparison uses matching available days rather than comparing incomplete recent data with a full earlier period. Detailed reports and comparisons can be exported to CSV locally. These additions use the existing sign-in and need no new server or Google Cloud configuration. It uses actual Google API responses. Channel data requires YouTube Data API v3; reports require YouTube Analytics access. These can succeed or fail independently. A missing permission or disabled API is displayed rather than replaced with invented statistics.
 
@@ -73,7 +73,7 @@ path for system packages and `tubie:` URL scheme, so install only one at a time.
    The `.deb` works too (`dpkg -i`, then `su mobile -c uicache`) and installs into `/Applications`; do not keep
    both installed at once.
 
-On iOS 14–17 (64-bit): with a rootless jailbreak add the same repository in Sileo or Zebra, or install the
+On iOS 14–17 (64-bit), use the separate modern package. The classic package targets iOS 5–10. With a rootless jailbreak on iOS 15 or later, add the same repository in Sileo or Zebra, or install the
 `iphoneos-arm64` `.deb` with `dpkg -i` (it goes into `/var/jb/Applications`); without a jailbreak open
 `Tubie-<version>-arm64.ipa` in [TrollStore](https://github.com/opa334/TrollStore). The same app, the same iOS 6 look.
 
@@ -82,7 +82,7 @@ On iOS 14–17 (64-bit): with a rootless jailbreak add the same repository in Si
 The included `.github/workflows/build.yml` builds both targets on Ubuntu with
 Theos and Mbed TLS when GitHub Actions is enabled:
 
-- `ios5-armv7`: the iOS 9.3 SDK, deployment target 5.0 → `Tubie-<version>.ipa` and the `iphoneos-arm` `.deb`;
+- `ios5-armv7`: the iOS 9.3 SDK, armv7 targeting 5.0 and arm64 targeting 7.0 → `Tubie-<version>.ipa` and the `iphoneos-arm` `.deb`;
 - `ios14-arm64`: `make package THEOS_PACKAGE_SCHEME=rootless`, the iOS 16.5 SDK, deployment target 14.0 →
   `Tubie-<version>-arm64.ipa` (TrollStore) and the `iphoneos-arm64` `.deb` (rootless, `/var/jb`).
 

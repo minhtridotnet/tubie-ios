@@ -618,7 +618,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     self.twoFingerTap.enabled = enabled && [TBSettings twoFingerTapGesture];
     self.pinch.enabled = enabled && [TBSettings pinchFullscreenGesture];
     self.pan.enabled = enabled && self.fullscreen && [TBSettings volumeBrightnessGesture];
-    self.minimizePan.enabled = enabled && !self.fullscreen && !self.isLive && !self.minimizeButtonHidden &&
+    self.minimizePan.enabled = enabled && !self.fullscreen && !self.minimizeButtonHidden &&
         [self.delegate respondsToSelector:@selector(playerView:minimizeDrag:)];
     self.hold.enabled = enabled && !self.isLive && [TBSettings holdSpeedGesture];
     if (!self.hold.enabled) [self endHold];

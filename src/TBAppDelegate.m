@@ -1,6 +1,6 @@
 #import "TBPlaybackLog.h"
 #import <objc/runtime.h>
-#import "PSTCollectionView.h"
+#import "TBCollectionView.h"
 #import "TBAppDelegate.h"
 #import "TBRootViewController.h"
 #import "TBWatchViewController.h"
@@ -138,15 +138,20 @@ static NSUInteger TBHandoffGeneration;
     [TBSettings registerDefaults];
     TBPlaybackLog(@"Tubie %@ starting on %@ (iOS %@)", [TBUtils appVersion], [TBUtils deviceModel], [UIDevice currentDevice].systemVersion);
     // iOS 7 and newer (the arm64 build): the iOS 6 look of the bars, full-screen modals; nothing on iOS 6
+    TBPlaybackLog(@"Launch: configuring appearance");
     TBModernSetUp([[TBTheme shared] barStyle]);
+    TBPlaybackLog(@"Launch: warming TLS");
     [TBTLSSocket warmUp];
     [[TBImageLoader shared] pruneDisk];
 
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    TBPlaybackLog(@"Launch: creating root controller");
     self.rootViewController = [[TBRootViewController alloc] init];
     self.window.rootViewController = self.rootViewController;
     self.window.backgroundColor = [[TBTheme shared] backgroundColor];
+    TBPlaybackLog(@"Launch: displaying root controller");
     [self.window makeKeyAndVisible];
+    TBPlaybackLog(@"Launch: window visible");
     [application setStatusBarStyle:[[TBTheme shared] statusBarStyle] animated:NO];
     return YES;
 }

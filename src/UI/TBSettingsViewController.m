@@ -75,7 +75,6 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 @property (nonatomic, copy) NSString *connectionTestText;
 @property (nonatomic, strong) TBHTTPTask *testTask;
 @property (nonatomic) BOOL languageChanged;
-@property (nonatomic) BOOL signInAfterSecret;   // the secret was asked for on the way to signing in
 @end
 
 @implementation TBSettingsViewController
@@ -200,7 +199,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     switch ((TBSettingsSection)section) {
-        case TBSectionAccount: return [[TBAccount shared] isSignedIn] ? 2 : 3;   // (signed out: sign in, client id, client secret)
+        case TBSectionAccount: return 2;
         case TBSectionPlayback: return TBIsPad() ? 6 : 5;
         case TBSectionGestures: return 6;
         case TBSectionSponsorBlock: return 2;
@@ -252,7 +251,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     switch ((TBSettingsSection)section) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn]
             ? L(@"Subscriptions and likes are linked to the account. The watch history and \"watch later\" stay on this device: YouTube's API does not offer them.")
-            : L(@"Sign in by scanning the QR code with your phone or entering the code at youtube.com/activate. You can also specify a custom Google OAuth client ID and secret if desired.");
+            : L(@"Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project.");
         case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
         case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
@@ -296,11 +295,9 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.textLabel.text = L(@"Sign in with Google");
                 [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             } else if (row == 1) {
-                cell.textLabel.text = L(@"Google client ID");
-                cell.detailTextLabel.text = [account usesOwnClientId] ? L(@"Custom") : L(@"Default");
-            } else {
-                cell.textLabel.text = L(@"Google client secret");
-                cell.detailTextLabel.text = [account usesOwnClientSecret] ? L(@"Custom") : L(@"Default");
+                cell.textLabel.text = L(@"Google client ID and secret");
+                cell.detailTextLabel.text = [account usesCustomOAuthClient] ? L(@"Custom") : ([TBAccount isConfigured] ? L(@"Default") : L(@"Unavailable"));
+                [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
             }
             break;
         }
@@ -451,48 +448,9 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 
 #pragma mark - Account
 
-- (void)askForClientSecret
-{
-    UIAlertView *alert = [[RetroAlertView alloc] initWithTitle:L(@"Google client secret") message:L(@"Paste the client secret (GOCSPX-…). Leave empty for the built-in one.") delegate:self
-                                          cancelButtonTitle:L(@"Cancel") otherButtonTitles:L(@"OK"), nil];
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    UITextField *field = [alert textFieldAtIndex:0];
-    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    field.autocorrectionType = UITextAutocorrectionTypeNo;
-    field.secureTextEntry = YES;
-    field.text = [[TBAccount shared] usesOwnClientSecret] ? [TBAccount shared].clientSecret : @"";
-    alert.tag = 71;
-    [alert show];
-}
-
-- (void)askForClientId
-{
-    UIAlertView *alert = [[RetroAlertView alloc] initWithTitle:L(@"Google client ID") message:L(@"Paste the client ID (…apps.googleusercontent.com). Leave empty for the built-in one.") delegate:self
-                                          cancelButtonTitle:L(@"Cancel") otherButtonTitles:L(@"OK"), nil];
-    alert.alertViewStyle = UIAlertViewStylePlainTextInput;
-    UITextField *field = [alert textFieldAtIndex:0];
-    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    field.autocorrectionType = UITextAutocorrectionTypeNo;
-    field.text = [[TBAccount shared] usesOwnClientId] ? [TBAccount shared].clientId : @"";
-    alert.tag = 73;
-    [alert show];
-}
-
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex
 {
-    if (alertView.tag == 71) {
-        if (buttonIndex == alertView.cancelButtonIndex) { self.signInAfterSecret = NO; return; }
-        [TBAccount shared].clientSecret = [alertView textFieldAtIndex:0].text;
-        [self.tableView reloadData];
-        if (self.signInAfterSecret && [TBAccount isConfigured]) {
-            self.signInAfterSecret = NO;
-            [self.navigationController pushViewController:[[TBGoogleLoginViewController alloc] init] animated:YES];
-        }
-    } else if (alertView.tag == 73) {
-        if (buttonIndex == alertView.cancelButtonIndex) return;
-        [TBAccount shared].clientId = [alertView textFieldAtIndex:0].text;
-        [self.tableView reloadData];
-    } else if (alertView.tag == 72) {
+    if (alertView.tag == 72) {
         if (buttonIndex != alertView.cancelButtonIndex) [[TBAccount shared] signOut];
     } else if (alertView.tag == 74 && buttonIndex != alertView.cancelButtonIndex) {
         NSString *text = [[alertView textFieldAtIndex:0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -567,13 +525,12 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 alert.tag = 72;
                 [alert show];
             }
-        } else if (row == 0) {
+        } else if (row == 0 && [TBAccount isConfigured]) {
             [self.navigationController pushViewController:[[TBGoogleLoginViewController alloc] init] animated:YES];
-        } else if (row == 1) {
-            [self askForClientId];
         } else {
-            self.signInAfterSecret = NO;
-            [self askForClientSecret];
+            TBGoogleCredentialsViewController *credentials = [[TBGoogleCredentialsViewController alloc] init];
+            credentials.signInAfterSave = row == 0;
+            [self.navigationController pushViewController:credentials animated:YES];
         }
         return;
     }

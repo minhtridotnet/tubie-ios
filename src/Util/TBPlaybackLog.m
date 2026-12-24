@@ -32,7 +32,7 @@ static NSString *TBRedactedLogLine(NSString *line)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         urlPattern = [NSRegularExpression regularExpressionWithPattern:@"(?i)https?(?:://|%3a%2f%2f)\\S+" options:0 error:NULL];
-        secretPattern = [NSRegularExpression regularExpressionWithPattern:@"(?i)(authorization|cookie|bearer|access_token|refresh_token|client_secret|potoken|signature|lsig|visitorData|api[_-]?key|oauth[_-]?token)" options:0 error:NULL];
+        secretPattern = [NSRegularExpression regularExpressionWithPattern:@"(?i)(authorization|cookie|bearer|access_token|refresh_token|client_secret|client_id|device_code|user_code|potoken|signature|lsig|visitorData|api[_-]?key|oauth[_-]?token)" options:0 error:NULL];
     });
     NSString *redacted = [urlPattern stringByReplacingMatchesInString:line options:0 range:NSMakeRange(0, line.length) withTemplate:@"[URL]"];
     if ([secretPattern numberOfMatchesInString:redacted options:0 range:NSMakeRange(0, redacted.length)]) return @"[Sensitive diagnostic omitted]";

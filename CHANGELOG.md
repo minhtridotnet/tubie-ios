@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.5.10
+## 0.5.11 (24/12/2026)
+
+- Build the classic package for armv7 and arm64 and use native collection views on arm64.
+- Improve long-video startup, playlist handling and playback recovery after sleep.
+- Allow minimizing while loading and during live streams. Retain watch details and captions on expansion.
+- Fix custom Google device sign-in and credential entry.
+- Declare the original Tubie package as a conflict, replacement and provided package.
+
+## 0.5.10 (23/12/2026)
 
 - Landscape iPad watch layout with optional cinema mode.
 - Consolidated playback menu, video actions, loop and fullscreen zoom.
@@ -14,7 +22,7 @@
 - Inline comments and replies, compact comments and expandable video descriptions.
 - Device-specific thumbnail, GIF and quality defaults.
 
-## 0.5.9
+## 0.5.9 (23/12/2026)
 
 - Preflight completed livestream recordings, retry individual failed renditions, and normalize compatible legacy HLS recording playlists.
 - Add downward mini-player dismissal and retain completed videos with Replay.
@@ -36,7 +44,7 @@
 - Add pinch/spread fullscreen controls, two-finger play/pause, and configurable gesture switches and skip duration.
 - Add experimental, opt-in comment GIF still previews with a size limit and named placeholders when disabled.
 
-## 0.5.8
+## 0.5.8 (22/12/2026)
 
 - Show Replay when a video finishes, clear the buffering spinner, and resolve the on-demand recording of an ended live stream with a bounded retry while it is being processed.
 - Fix a macOS system header name collision in the playback request test and cover finished-broadcast fallback.

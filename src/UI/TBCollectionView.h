@@ -1,0 +1,19 @@
+#import <UIKit/UIKit.h>
+
+// Every arm64 device has UICollectionView. Use the actual UIKit classes there,
+// including for the cells, without changing the runtime class hierarchy.
+#if defined(__arm64__)
+#define PSUICollectionView UICollectionView
+#define PSUICollectionViewCell UICollectionViewCell
+#define PSUICollectionReusableView UICollectionReusableView
+#define PSUICollectionViewFlowLayout UICollectionViewFlowLayout
+#define PSUICollectionViewLayout UICollectionViewLayout
+#define PSUICollectionViewDataSource UICollectionViewDataSource
+#define PSUICollectionViewDelegate UICollectionViewDelegate
+#define PSUICollectionViewDelegateFlowLayout UICollectionViewDelegateFlowLayout
+#define PSTCollectionViewScrollDirectionVertical UICollectionViewScrollDirectionVertical
+#define PSTCollectionElementKindSectionHeader UICollectionElementKindSectionHeader
+#define PSTCollectionElementKindSectionFooter UICollectionElementKindSectionFooter
+#else
+#import "PSTCollectionView.h"
+#endif

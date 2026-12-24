@@ -13,6 +13,7 @@
 #endif
 
 #import "TBAccount.h"
+#import "TBDeviceFlow.h"
 #import "TBLibrary.h"
 #import "TBInnertube.h"
 #import "TBSettings.h"
@@ -62,22 +63,26 @@ static NSDictionary *TBKeychainRead(void)
     return [plist isKindOfClass:[NSDictionary class]] ? plist : nil;
 }
 
-static void TBKeychainWrite(NSDictionary *tokens)
+static OSStatus TBKeychainWrite(NSDictionary *tokens)
 {
     NSMutableDictionary *query = TBKeychainQuery();
-    SecItemDelete((__bridge CFDictionaryRef)query);
-    if (!tokens) return;
+    if (!tokens) {
+        OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+        return status == errSecItemNotFound ? errSecSuccess : status;
+    }
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:tokens format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
-    if (!data) return;
-    query[(__bridge id)kSecValueData] = data;
+    if (!data) return errSecParam;
+    NSDictionary *update = @{(__bridge id)kSecValueData: data};
+    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+    if (status != errSecItemNotFound) return status;
+    [query addEntriesFromDictionary:update];
     query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
-    OSStatus status = SecItemAdd((__bridge CFDictionaryRef)query, NULL);
-    if (status != errSecSuccess) TBLog(@"Keychain: the tokens could not be kept (%d)", (int)status);
+    return SecItemAdd((__bridge CFDictionaryRef)query, NULL);
 }
 
-#pragma mark - Account
-
 @interface TBAccount ()
+- (NSError *)keychainError:(OSStatus)status;
+@property (nonatomic, weak) TBHTTPTask *signInTask;
 @property (nonatomic, strong) TBHTTPTask *signInRequest;     // the device-code or token request under way (cancelled with the sign-in task)
 @property (nonatomic, strong) TBHTTPTask *syncRequest;       // the subscriptions page under way (cancelled with the sync task)
 @property (nonatomic, copy) NSString *storedClientId;       // the client id typed into Settings (nil = the built-in default)
@@ -118,13 +123,26 @@ static void TBKeychainWrite(NSDictionary *tokens)
     return self.storedClientId.length ? self.storedClientId : TBGoogleDefaultClientID;
 }
 
-- (void)setClientId:(NSString *)clientId
+- (NSError *)saveClientId:(NSString *)clientId secret:(NSString *)secret
 {
-    NSString *trimmed = [clientId stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    // (the built-in default typed back in is treated as "use the default")
-    self.storedClientId = (trimmed.length && ![trimmed isEqualToString:TBGoogleDefaultClientID]) ? trimmed : nil;
-    [self writeKeychain];
+    if (self.isSignedIn) return TBMakeError(TBErrorAuth, L(@"Sign out of the Google account?"));
+    NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *identifier = [clientId stringByTrimmingCharactersInSet:space];
+    NSString *password = [secret stringByTrimmingCharactersInSet:space];
+    if (!identifier.length && !password.length && TBGoogleDefaultClientID.length && TBGoogleDefaultClientSecret.length) {
+        identifier = nil;
+        password = nil;
+    } else if (!identifier.length || !password.length || ![identifier hasSuffix:@".apps.googleusercontent.com"]) {
+        return TBMakeError(TBErrorAuth, L(@"Enter the Google client ID and secret in Settings first."));
+    }
+    NSDictionary *pair = identifier ? @{@"clientId": identifier, @"secret": password} : nil;
+    OSStatus status = TBKeychainWrite(pair);
+    if (status != errSecSuccess) return [self keychainError:status];
+    [self.signInTask cancel];
+    self.storedClientId = identifier;
+    self.storedClientSecret = password;
     [self notify];
+    return nil;
 }
 
 - (BOOL)usesOwnClientId
@@ -138,14 +156,6 @@ static void TBKeychainWrite(NSDictionary *tokens)
         return self.storedClientSecret;
     }
     return TBGoogleDefaultClientSecret;
-}
-
-- (void)setClientSecret:(NSString *)secret
-{
-    NSString *trimmed = [secret stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    self.storedClientSecret = (trimmed.length && ![trimmed isEqualToString:TBGoogleDefaultClientSecret]) ? trimmed : nil;
-    [self writeKeychain];
-    [self notify];
 }
 
 - (BOOL)usesOwnClientSecret
@@ -192,7 +202,13 @@ static void TBKeychainWrite(NSDictionary *tokens)
     TBMain(^{ [[NSNotificationCenter defaultCenter] postNotificationName:TBAccountDidChangeNotification object:self]; });
 }
 
-- (void)writeKeychain
+- (NSError *)keychainError:(OSStatus)status
+{
+    TBLog(@"Keychain operation failed (%d)", (int)status);
+    return TBMakeError(TBErrorAuth, L(@"Could not save the account in the Keychain."));
+}
+
+- (NSError *)writeKeychain
 {
     NSMutableDictionary *kept = [NSMutableDictionary dictionary];
     if (self.storedClientSecret) kept[@"secret"] = self.storedClientSecret;
@@ -200,30 +216,40 @@ static void TBKeychainWrite(NSDictionary *tokens)
     if (self.accessToken) kept[@"access"] = self.accessToken;
     if (self.refreshToken) kept[@"refresh"] = self.refreshToken;
     if (self.tokenExpiry) kept[@"expiry"] = self.tokenExpiry;
-    TBKeychainWrite(kept.count ? kept : nil);
+    OSStatus status = TBKeychainWrite(kept.count ? kept : nil);
+    return status == errSecSuccess ? nil : [self keychainError:status];
 }
 
-- (void)keepTokensFrom:(NSDictionary *)json
+- (NSError *)keepTokensFrom:(NSDictionary *)json
 {
+    NSString *oldAccess = self.accessToken, *oldRefresh = self.refreshToken;
+    NSDate *oldExpiry = self.tokenExpiry;
     NSString *access = TBStr(json[@"access_token"]);
     if (access.length) self.accessToken = access;
     NSString *refresh = TBStr(json[@"refresh_token"]);
     if (refresh.length) self.refreshToken = refresh;
     double expires = TBDbl(json[@"expires_in"]);
     self.tokenExpiry = [NSDate dateWithTimeIntervalSinceNow:expires > 0 ? expires - 60 : 3000];
-    [self writeKeychain];
+    NSError *failure = [self writeKeychain];
+    if (failure) {
+        self.accessToken = oldAccess;
+        self.refreshToken = oldRefresh;
+        self.tokenExpiry = oldExpiry;
+    }
+    return failure;
 }
 
 + (NSError *)errorFromOAuth:(id)json status:(NSInteger)status fallback:(NSError *)error
 {
     NSDictionary *d = TBDict(json);
     NSString *code = TBStr(d[@"error"]);
-    NSString *description = TBStr(d[@"error_description"]);
     if ([code isEqualToString:@"access_denied"]) return TBMakeError(TBErrorAuth, L(@"The sign-in was refused."));
     if ([code isEqualToString:@"expired_token"]) return TBMakeError(TBErrorAuth, L(@"The code expired. Try again."));
     if ([code isEqualToString:@"invalid_grant"]) return TBMakeError(TBErrorAuth, L(@"The sign-in is no longer valid. Sign in again."));
     if ([code isEqualToString:@"invalid_client"]) return TBMakeError(TBErrorAuth, L(@"The app's Google client is not set up correctly."));
-    if (description.length) return TBMakeError(TBErrorAuth, description);
+    if ([code isEqualToString:@"unauthorized_client"] || [code isEqualToString:@"invalid_scope"])
+        return TBMakeError(TBErrorAuth, L(@"Use a TVs and Limited Input devices client with YouTube Data API v3 enabled."));
+    if (code.length || status >= 400) return TBMakeError(TBErrorAuth, [NSString stringWithFormat:L(@"Google answered with an error (HTTP %ld)."), (long)status]);
     return error ?: TBMakeError(TBErrorAuth, [NSString stringWithFormat:L(@"Google answered with an error (HTTP %ld)."), (long)status]);
 }
 
@@ -234,7 +260,13 @@ static void TBKeychainWrite(NSDictionary *tokens)
 {
     TBHTTPTask *outer = [[TBHTTPTask alloc] init];
     __weak TBAccount *weakSelf = self;
-    outer.cancelBlock = ^{ [weakSelf.signInRequest cancel]; weakSelf.signInRequest = nil; };
+    [self.signInTask cancel];
+    self.signInTask = outer;
+    outer.cancelBlock = ^{
+        [weakSelf.signInRequest cancel];
+        weakSelf.signInRequest = nil;
+        weakSelf.signInTask = nil;
+    };
     if (![TBAccount isConfigured]) {
         TBMain(^{ completion(TBMakeError(TBErrorAuth, L(@"Enter the Google client ID and secret in Settings first."))); });
         return outer;
@@ -247,7 +279,7 @@ static void TBKeychainWrite(NSDictionary *tokens)
 
     BOOL customClient = [self usesCustomOAuthClient];
     NSString *deviceCodeURL = customClient ? @"https://oauth2.googleapis.com/device/code" : TBGoogleDeviceCodeURL;
-    NSString *scope = customClient ? @"https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.readonly" : TBGoogleScope;
+    NSString *scope = customClient ? @"https://www.googleapis.com/auth/youtube" : TBGoogleScope;
     NSMutableDictionary *fields = [@{ @"client_id": clientId, @"scope": scope } mutableCopy];
     NSDictionary *headers = nil;
     if (!customClient) {
@@ -263,8 +295,8 @@ static void TBKeychainWrite(NSDictionary *tokens)
         NSDictionary *d = TBDict(json);
         NSString *deviceCode = TBStr(d[@"device_code"]), *userCode = TBStr(d[@"user_code"]);
         if (error || !deviceCode.length || !userCode.length) { completion([TBAccount errorFromOAuth:json status:status fallback:error]); return; }
-        NSString *url = TBStr(d[@"verification_url"]) ?: (customClient ? @"https://www.google.com/device" : @"https://www.youtube.com/activate");
-        NSTimeInterval interval = MAX(3, TBDbl(d[@"interval"]) > 0 ? TBDbl(d[@"interval"]) : 5);
+        NSString *url = TBStr(d[@"verification_url"]) ?: TBStr(d[@"verification_uri"]) ?: (customClient ? @"https://www.google.com/device" : @"https://www.youtube.com/activate");
+        NSTimeInterval interval = TBDbl(d[@"interval"]) > 0 ? TBDbl(d[@"interval"]) : 5;
         NSTimeInterval expires = TBDbl(d[@"expires_in"]) > 0 ? TBDbl(d[@"expires_in"]) : 1800;
         codeHandler(userCode, url, nil);
         if (!customClient) {
@@ -274,7 +306,7 @@ static void TBKeychainWrite(NSDictionary *tokens)
                 }
             }];
         }
-        TBLog(@"Google sign-in: code %@ shown, polling every %.0f s", userCode, interval);
+        TBLog(@"Google sign-in: polling every %.0f s", interval);
         [s pollDeviceCode:deviceCode secret:secret interval:interval deadline:[NSDate dateWithTimeIntervalSinceNow:expires] after:interval task:outer completion:completion];
     }];
     return outer;
@@ -333,17 +365,14 @@ static void TBKeychainWrite(NSDictionary *tokens)
                  after:(NSTimeInterval)wait task:(TBHTTPTask *)outer completion:(void (^)(NSError *error))completion
 {
     __weak TBAccount *weakSelf = self;
+    wait = MIN(wait, MAX(0, [deadline timeIntervalSinceNow]));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         TBAccount *s = weakSelf;
         if (!s || outer.isCancelled) return;
         if ([deadline timeIntervalSinceNow] < 0) { completion(TBMakeError(TBErrorAuth, L(@"The code expired. Try again."))); return; }
         BOOL customClient = [s usesCustomOAuthClient];
         NSString *tokenURL = customClient ? @"https://oauth2.googleapis.com/token" : TBGoogleTokenURL;
-        NSString *grantType = customClient ? @"urn:ietf:params:oauth:grant-type:device_code" : @"http://oauth.net/grant_type/device/1.0";
-        NSDictionary *fields = @{ @"client_id": s.clientId,
-                                  @"client_secret": secret,
-                                  @"code": deviceCode,
-                                  @"grant_type": grantType };
+        NSDictionary *fields = TBDeviceTokenFields(s.clientId, secret, deviceCode, customClient);
         NSDictionary *headers = customClient ? nil : @{ @"User-Agent": TBTvUserAgent };
         s.signInRequest = [TBHTTP postForm:tokenURL headers:headers fields:fields completion:^(id json, NSInteger status, NSError *error) {
             TBAccount *account = weakSelf;
@@ -352,18 +381,23 @@ static void TBKeychainWrite(NSDictionary *tokens)
             NSDictionary *t = TBDict(json);
             NSString *code = TBStr(t[@"error"]);
             if (TBStr(t[@"access_token"]).length) {
-                [account keepTokensFrom:t];
+                if (!TBStr(t[@"refresh_token"]).length) {
+                    completion(TBMakeError(TBErrorAuth, L(@"The sign-in is no longer valid. Sign in again.")));
+                    return;
+                }
+                NSError *storageError = [account keepTokensFrom:t];
+                if (storageError) { completion(storageError); return; }
                 TBLog(@"Google sign-in: signed in");
                 [account notify];
                 completion(nil);
-                [account fetchProfile:^(NSError *e) { if (e) TBLog(@"Profile: %@", e.localizedDescription); }];
-                [account syncSubscriptions:^(NSArray *channels, NSError *e) { if (e) TBLog(@"Subscriptions: %@", e.localizedDescription); }];
+                [account fetchProfile:^(NSError *e) { if (e) TBLog(@"Profile error: %ld", (long)e.code); }];
+                [account syncSubscriptions:^(NSArray *channels, NSError *e) { if (e) TBLog(@"Subscriptions error: %ld", (long)e.code); }];
                 return;
             }
             BOOL hiccup = !code.length && (error.code == TBErrorNetwork || error.code == TBErrorTimeout || error.code == TBErrorConnectionLost);
-            if ([code isEqualToString:@"authorization_pending"] || [code isEqualToString:@"slow_down"] || hiccup) {
-                NSTimeInterval next = [code isEqualToString:@"authorization_pending"] ? interval : interval + 5;
-                [account pollDeviceCode:deviceCode secret:secret interval:interval deadline:deadline after:next task:outer completion:completion];
+            NSTimeInterval next = TBDevicePollingInterval(code, interval, hiccup);
+            if (next > 0) {
+                [account pollDeviceCode:deviceCode secret:secret interval:next deadline:deadline after:next task:outer completion:completion];
                 return;
             }
             completion([TBAccount errorFromOAuth:json status:status fallback:error]);
@@ -373,6 +407,7 @@ static void TBKeychainWrite(NSDictionary *tokens)
 
 - (void)signOut
 {
+    [self.signInTask cancel];
     NSString *token = self.refreshToken ?: self.accessToken;
     if (token.length) {
         [TBHTTP postForm:TBGoogleRevokeURL fields:@{ @"token": token } completion:^(id json, NSInteger status, NSError *error) {}];
@@ -413,7 +448,7 @@ static void TBKeychainWrite(NSDictionary *tokens)
     return [TBHTTP postForm:refreshURL headers:headers fields:fields completion:^(id json, NSInteger status, NSError *error) {
         TBAccount *s = weakSelf;
         NSDictionary *t = TBDict(json);
-        if (TBStr(t[@"access_token"]).length) { [s keepTokensFrom:t]; completion(s.accessToken, nil); return; }
+        if (TBStr(t[@"access_token"]).length) { NSError *storageError = [s keepTokensFrom:t]; completion(storageError ? nil : s.accessToken, storageError); return; }
         NSError *failure = [TBAccount errorFromOAuth:json status:status fallback:error];
         if ([TBStr(t[@"error"]) isEqualToString:@"invalid_grant"]) {
             TBLog(@"Google sign-in: the refresh token was rejected, signing out");

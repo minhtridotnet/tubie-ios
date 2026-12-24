@@ -137,6 +137,18 @@ int main(void) { @autoreleasepool {
     NSMutableDictionary *huge=[video mutableCopy];huge[@"width"]=@(DBL_MAX);huge[@"bitrate"]=@(INFINITY);huge[@"indexEnd"]=@(DBL_MAX);
     info=[TBResolver playerInfoFromResponse:@{@"adaptiveFormats":@[huge,audio]} videoId:@"jNQXAC9IVRw"];
     NSCAssert((info.dashVideo.count==1 && ((TBDashFormat *)info.dashVideo[0]).indexEnd<=1048575),@"Malformed numeric metadata must not overflow or request an unlimited index");
+    NSMutableString *longPlaylist = [NSMutableString stringWithString:@"#EXTM3U\n"];
+    for (NSUInteger i = 0; i < 17285; i++) [longPlaylist appendFormat:@"#EXTINF:1,\n%lu.ts\n", (unsigned long)i];
+    [longPlaylist appendString:@"#EXT-X-ENDLIST\n"];
+    NSCAssert([TBMediaSelection completedPlaylistDuration:longPlaylist] == 17285, @"4:48:05 with more than 16,384 segments");
+    NSCAssert([TBMediaSelection legacyRecordingPlaylist:longPlaylist baseURL:base] != nil, @"Long legacy HLS remains playable");
+    archiveIndex.format.contentLength = 6LL * 1024 * 1024 * 1024;
+    archiveFragment.offset = 5LL * 1024 * 1024 * 1024;
+    archiveFragment.size = 1024;
+    archiveFragment.duration = 17285000;
+    NSCAssert([archiveIndex coversRecordingDuration:17285], @"Keep ranges beyond 4 GiB intact");
+    archiveFragment.offset = archiveIndex.format.contentLength - 1;
+    NSCAssert(![archiveIndex coversRecordingDuration:17285], @"Reject a final range extending beyond the file");
     // Actual MP4 parser: a truncated version-1 sidx must fail before its 64-bit fields are read.
     NSMutableData *sidx=[NSMutableData dataWithLength:24];((uint8_t *)sidx.mutableBytes)[0]=1;
     NSString *error=nil;TBDashFormat *format=[[TBDashFormat alloc] init];format.isAudio=YES;

@@ -390,3 +390,7 @@
 "connection timed out" = "connection timed out";
 "just now" = "just now";
 "yesterday" = "yesterday";
+"Could not save the account in the Keychain." = "Could not save the account in the Keychain.";
+"Use a TVs and Limited Input devices client with YouTube Data API v3 enabled." = "Use a TVs and Limited Input devices client with YouTube Data API v3 enabled.";
+"Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project." = "Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project.";
+"Google client ID and secret" = "Google client ID and secret";

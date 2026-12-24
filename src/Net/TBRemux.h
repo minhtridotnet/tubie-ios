@@ -31,6 +31,7 @@
 @property (nonatomic) NSInteger audioChannelConfig;
 
 // Parses the bytes 0...indexEnd of the file (ftyp, moov, sidx); nil when they are not what was expected
++ (instancetype)indexWithInitialization:(NSData *)initialization indexData:(NSData *)data offset:(long long)offset format:(TBDashFormat *)format error:(NSString **)error;
 + (instancetype)indexWithData:(NSData *)data format:(TBDashFormat *)format error:(NSString **)error;
 
 // An HLS media playlist listing the fragments as segments named "<n>.ts" / "<n>.aac"

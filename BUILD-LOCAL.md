@@ -1,7 +1,7 @@
 # Local builds (Linux / WSL)
 
 Use Theos, a compatible Linux iOS cross-toolchain, an appropriately obtained
-iOS 9.3 SDK for armv7 or SDK 16.5 for the separate rootless target, Python 3
+iOS 9.3 SDK for the classic armv7 and arm64 slices or SDK 16.5 for the separate rootless target, Python 3
 with Pillow, and rsvg-convert. The included `.github/workflows/build.yml`
 describes the build prerequisites and SDK compatibility patches. It can also be
 used in a GitHub repository with Actions enabled.
@@ -26,13 +26,13 @@ used in a GitHub repository with Actions enabled.
 
 The first release of this fork is 0.5.8. Both package targets use
 `com.minhtridotnet.tubie` and produce a `.deb` in `packages/`. The GitHub
-workflow additionally creates `Tubie-0.5.10.ipa` and `Tubie-0.5.10-arm64.ipa` for the current release.
+workflow additionally creates `Tubie-0.5.11.ipa` and `Tubie-0.5.11-arm64.ipa` for the current release.
 
 ## Service configuration
 
 The public source and CI packages use empty credential defaults. Browsing and
 the local library can be used without an account. To sign in with your own
-authorized Google limited-input device-flow client, enter its matching OAuth
+authorized Google TVs and Limited Input devices client with YouTube Data API v3 enabled, enter its matching OAuth
 client ID and secret in Settings > Account. The app stores them in the device
 Keychain.
 

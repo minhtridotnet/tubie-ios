@@ -1,4 +1,4 @@
-name: Build Tubie (iOS 5-10 armv7 + iOS 14 arm64)
+name: Build Tubie (iOS 5-10 universal + iOS 14 arm64)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_comment_attachment.m src/YouTube/TBCommentAttachment.m -o /tmp/check-comment-attachment
           /tmp/check-comment-attachment
   build:
-    # One source tree, two packages: armv7 for iOS 5-10 (Cydia, ipainstaller) and arm64 for iOS 14-17 (the .deb for
+    # One source tree, two packages: armv7 and arm64 for iOS 5-10 (Cydia, ipainstaller) and arm64 for iOS 14-17 (the .deb for
     # rootless jailbreaks, the IPA for TrollStore). THEOS_PACKAGE_SCHEME=rootless selects the latter in the Makefile.
     strategy:
       fail-fast: false
@@ -212,18 +212,20 @@ jobs:
             grep -c "_memcpy" "$LIBC"
           fi
 
-      - name: Audit all Objective-C files against the iOS 5 target
+      - name: Audit Objective-C against the iOS 5 and 7 targets
         if: matrix.scheme == ''
         run: |
           export PATH="$THEOS/toolchain/linux/iphone/bin:$THEOS/bin:$PATH"
           failed=0
+          for target in armv7-apple-ios5.0 arm64-apple-ios7.0; do
           for file in src/*.m src/*/*.m; do
-            clang -target armv7-apple-ios5.0 -isysroot "$THEOS/sdks/iPhoneOS9.3.sdk" \
+            clang -target "$target" -isysroot "$THEOS/sdks/iPhoneOS9.3.sdk" \
               -fobjc-arc -fblocks -fsyntax-only -ferror-limit=0 -Wunguarded-availability \
               -Wno-deprecated-declarations -Wno-nullability-completeness \
               -include src/Util/TBFoundationCompatibility.h \
               -Isrc -Isrc/Net -Isrc/YouTube -Isrc/UI -Isrc/Util -Ivendor/PSTCollectionView \
               -Ivendor -Ivendor/mbedtls/include -Ivendor/mbedtls/library -Ivendor/libwebp -Ivendor/libwebp/src "$file" || failed=1
+          done
           done
           exit "$failed"
 
@@ -272,12 +274,24 @@ jobs:
           echo "app: $APP"
           LDID=$(command -v ldid || find "$THEOS" -type f -name ldid | head -n1)
           echo "ldid: $LDID"
-          "$LDID" -S"$GITHUB_WORKSPACE/${{ matrix.entitlements }}" "$APP/Tubie"
-          "$LDID" -e "$APP/Tubie" | head -n 20
           VERSION=$(grep '^Version:' control | cut -d' ' -f2)
           rm -rf /tmp/ipa && mkdir -p /tmp/ipa/Payload packages
           cp -a "$APP" /tmp/ipa/Payload/
+          ENTITLEMENTS="$GITHUB_WORKSPACE/${{ matrix.entitlements }}"
+          if [ "${{ matrix.scheme }}" = rootless ]; then
+            python3 - "$ENTITLEMENTS" /tmp/trollstore.xml <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              entitlements = plistlib.load(f)
+          entitlements.pop("get-task-allow", None)
+          with open(sys.argv[2], "wb") as f:
+              plistlib.dump(entitlements, f)
+          PY
+            ENTITLEMENTS=/tmp/trollstore.xml
+          fi
+          "$LDID" -S"$ENTITLEMENTS" /tmp/ipa/Payload/Tubie.app/Tubie
           (cd /tmp/ipa && zip -qr9 "$GITHUB_WORKSPACE/packages/Tubie-$VERSION${{ matrix.suffix }}.ipa" Payload)
+          python3 tools/verify_packages.py "${{ matrix.scheme }}" "$LDID"
           ls -la packages/
 
       - name: Upload packages

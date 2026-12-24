@@ -1,4 +1,4 @@
-#import "PSTCollectionView.h"
+#import "TBCollectionView.h"
 #import <UIKit/UIKit.h>
 #import "TBInnertube.h"
 

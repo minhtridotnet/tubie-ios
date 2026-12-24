@@ -24,6 +24,8 @@
 // Optional media User-Agent follows the URL through playlist and segment requests.
 - (NSString *)proxyURLForURL:(NSURL *)url userAgent:(NSString *)userAgent;
 - (NSString *)proxyURLForMP4URL:(NSURL *)url userAgent:(NSString *)userAgent;
+// A verified, closed media playlist can serve the first player request without a second download.
+- (void)cachePlaylist:(NSString *)text forURL:(NSString *)url baseURL:(NSURL *)base userAgent:(NSString *)agent;
 - (NSString *)proxyURLForRecordingPlaylist:(NSURL *)url userAgent:(NSString *)userAgent duration:(NSTimeInterval)duration;
 
 // The same for a playlist the app wrote itself (the master playlist with the renditions the device can play).

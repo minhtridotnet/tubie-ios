@@ -18,8 +18,9 @@ extern NSString * const TBAccountDidChangeNotification;
 + (instancetype)shared;
 + (BOOL)isConfigured;                                       // both a client ID and secret are set (built-in or entered)
 
-@property (nonatomic, copy) NSString *clientId;             // the OAuth client id; the built-in default unless Settings set one
-@property (nonatomic, copy) NSString *clientSecret;         // setting either posts the notification
+@property (nonatomic, readonly, copy) NSString *clientId;
+@property (nonatomic, readonly, copy) NSString *clientSecret;
+- (NSError *)saveClientId:(NSString *)clientId secret:(NSString *)secret;
 - (BOOL)usesOwnClientId;                                    // a client id other than the built-in default was entered
 - (BOOL)usesOwnClientSecret;                                // a client secret other than the built-in default was entered
 - (BOOL)usesCustomOAuthClient;                              // both a custom client ID and secret were configured

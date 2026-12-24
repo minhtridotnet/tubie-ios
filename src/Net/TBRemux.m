@@ -33,7 +33,7 @@ static void TBWalkBoxes(const uint8_t *bytes, NSUInteger start, NSUInteger end, 
         } else if (size == 0) {
             size = end - o;
         }
-        if (size < header || o + size > end) return;
+        if (size < header || size > end - o) return;
         visitor(type, header, o, (NSUInteger)(o + size), &stop);
         o += (NSUInteger)size;
     }
@@ -75,17 +75,34 @@ typedef struct {
 
 + (instancetype)indexWithData:(NSData *)data format:(TBDashFormat *)format error:(NSString **)error
 {
+    return [self indexWithInitialization:data indexData:nil offset:0 format:format error:error];
+}
+
++ (instancetype)indexWithInitialization:(NSData *)initialization indexData:(NSData *)data offset:(long long)offset format:(TBDashFormat *)format error:(NSString **)error
+{
     TBDashIndex *index = [[TBDashIndex alloc] init];
     index.format = format;
     index.nalLengthSize = 4;
-    const uint8_t *b = data.bytes;
-    NSUInteger n = data.length;
+    const uint8_t *b = initialization.bytes;
+    NSUInteger n = initialization.length;
     __block BOOL haveMoov = NO, haveSidx = NO;
     __block NSString *problem = nil;
     TBWalkBoxes(b, 0, n, ^(uint32_t type, NSUInteger header, NSUInteger start, NSUInteger end, BOOL *stop) {
         if (type == kMoov) { haveMoov = YES; [index parseMoov:b start:start + header end:end]; }
-        else if (type == kSidx) { haveSidx = YES; problem = [index parseSidx:b start:start + header end:end fileOffset:(long long)end]; }
+        else if (!data && type == kSidx) { haveSidx = YES; problem = [index parseSidx:b start:start + header end:end fileOffset:(long long)end]; }
     });
+    if (data) {
+        if (offset < 0 || offset > LLONG_MAX - (long long)data.length) {
+            if (error) *error = @"index offset overflow";
+            return nil;
+        }
+        TBWalkBoxes(data.bytes, 0, data.length, ^(uint32_t type, NSUInteger header, NSUInteger start, NSUInteger end, BOOL *stop) {
+            if (type != kSidx) return;
+            haveSidx = YES;
+            problem = [index parseSidx:data.bytes start:start + header end:end fileOffset:offset + (long long)end];
+            *stop = YES;
+        });
+    }
     if (!haveMoov) problem = @"no moov box";
     else if (!haveSidx) problem = @"no sidx box";
     else if (!index.timescale) problem = @"no track timescale";

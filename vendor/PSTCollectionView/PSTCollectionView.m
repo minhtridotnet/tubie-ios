@@ -2253,6 +2253,8 @@ static void PSTRegisterClasses() {
     }
 }
 
+// Tubie uses UIKit directly on arm64. Keep the iOS 5 compatibility constructor on armv7.
+#if !defined(__arm64__)
 // Create subclasses that pose as UICollectionView et al, if not available at runtime.
 __attribute__((constructor)) static void PSTCreateUICollectionViewClasses(void) {
     if (objc_getClass("PSTCollectionViewDisableForwardToUICollectionViewSentinel")) return;
@@ -2280,6 +2282,8 @@ __attribute__((constructor)) static void PSTCreateUICollectionViewClasses(void) 
         if ((c = objc_allocateClassPair(PSUICollectionViewController_.class, "PSUICollectionViewController", 0))) objc_registerClassPair(c);
     }
 }
+
+#endif
 
 CGFloat PSTSimulatorAnimationDragCoefficient(void) {
     static CGFloat (*UIAnimationDragCoefficient)(void) = NULL;

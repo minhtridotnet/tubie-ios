@@ -109,13 +109,26 @@
     [self.scrollView addSubview:self.retryButton];
 
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:L(@"Cancel") style:UIBarButtonItemStyleBordered target:self action:@selector(cancelTapped)];
-    [self start];
+    if ([TBAccount isConfigured]) [self start];
 }
 
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
     [[TBTheme shared] applyToNavigationBar:self.navigationController.navigationBar];
+    if (![TBAccount isConfigured]) {
+        TBGoogleCredentialsViewController *credentials = [[TBGoogleCredentialsViewController alloc] init];
+        credentials.signInAfterSave = YES;
+        __weak TBGoogleLoginViewController *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            TBGoogleLoginViewController *s = weakSelf;
+            if (!s || s.navigationController.topViewController != s) return;
+            NSMutableArray *stack = [s.navigationController.viewControllers mutableCopy];
+            [stack removeLastObject];
+            [stack addObject:credentials];
+            [s.navigationController setViewControllers:stack animated:NO];
+        });
+    }
 }
 
 - (void)viewWillDisappear:(BOOL)animated
@@ -199,9 +212,16 @@
     [self.view setNeedsLayout];
 
     __weak TBGoogleLoginViewController *weakSelf = self;
+    if (![TBAccount isConfigured]) {
+        [self.spinner stopAnimating];
+        self.stepLabel.text = L(@"Enter the Google client ID and secret in Settings first.");
+        self.retryButton.hidden = NO;
+        return;
+    }
     self.task = [[TBAccount shared] signInWithCodeHandler:^(NSString *userCode, NSString *verificationURL, UIImage *qrImage) {
         TBGoogleLoginViewController *s = weakSelf;
         if (!s) return;
+        [s.spinner stopAnimating];
         s.codeLabel.text = userCode;
         s.verificationURL = verificationURL;
         NSString *shown = [verificationURL stringByReplacingOccurrencesOfString:@"https://www." withString:@""];
@@ -252,4 +272,102 @@
     [TBNavigator openLink:[NSURL URLWithString:address] from:self anchor:self.urlLabel];
 }
 
+@end
+
+@interface TBGoogleCredentialsViewController () <UITextFieldDelegate>
+@property (nonatomic, strong) UITextField *identifierField;
+@property (nonatomic, strong) UITextField *secretField;
+@end
+
+@implementation TBGoogleCredentialsViewController
+- (instancetype)init
+{
+    return [super initWithStyle:UITableViewStyleGrouped];
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.title = L(@"Account settings");
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave target:self action:@selector(save)];
+    self.identifierField = [[UITextField alloc] initWithFrame:CGRectZero];
+    self.secretField = [[UITextField alloc] initWithFrame:CGRectZero];
+    self.secretField.secureTextEntry = YES;
+    self.identifierField.returnKeyType = UIReturnKeyNext;
+    self.secretField.returnKeyType = UIReturnKeyDone;
+    TBAccount *account = [TBAccount shared];
+    if ([account usesOwnClientId]) {
+        self.identifierField.text = account.clientId;
+        self.secretField.text = account.clientSecret;
+    }
+    for (UITextField *field in @[self.identifierField, self.secretField]) {
+        field.delegate = self;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+        field.font = [UIFont systemFontOfSize:15];
+        field.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    }
+    self.identifierField.placeholder = L(@"Google client ID");
+    self.secretField.placeholder = L(@"Google client secret");
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    TBTheme *theme = [TBTheme shared];
+    [theme applyToTableView:self.tableView];
+    [theme applyToNavigationBar:self.navigationController.navigationBar];
+    self.identifierField.textColor = self.secretField.textColor = [theme primaryTextColor];
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 2; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path
+{
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    [[TBTheme shared] styleCell:cell];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UITextField *field = path.row ? self.secretField : self.identifierField;
+    field.frame = CGRectInset(cell.contentView.bounds, 12, 0);
+    [cell.contentView addSubview:field];
+    return cell;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+    return L(@"Use a TVs and Limited Input devices client with YouTube Data API v3 enabled.");
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooterHeight:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section
+{
+    return [[TBTheme shared] sectionFooter:[self tableView:tableView titleForFooterInSection:section] width:tableView.bounds.size.width];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)field
+{
+    if (field == self.identifierField) [self.secretField becomeFirstResponder];
+    else [self save];
+    return YES;
+}
+
+- (void)save
+{
+    [self.view endEditing:YES];
+    NSError *error = [[TBAccount shared] saveClientId:self.identifierField.text secret:self.secretField.text];
+    if (error) { [TBUtils alertWithTitle:L(@"Account settings") message:error.localizedDescription]; return; }
+    UINavigationController *nav = self.navigationController;
+    if (self.signInAfterSave) {
+        NSMutableArray *stack = [nav.viewControllers mutableCopy];
+        [stack removeLastObject];
+        [stack addObject:[[TBGoogleLoginViewController alloc] init]];
+        [nav setViewControllers:stack animated:YES];
+    } else [nav popViewControllerAnimated:YES];
+}
 @end

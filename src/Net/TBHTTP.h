@@ -21,6 +21,7 @@ typedef void (^TBJSONCompletion)(id json, NSInteger status, NSError *error);
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completion:(TBHTTPCompletion)completion;
 // A bounded download, including redirects. The decoded body is never accumulated beyond the limit.
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers maximumBytes:(NSUInteger)maximumBytes completion:(TBHTTPCompletion)completion;
++ (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers maximumBytes:(NSUInteger)maximumBytes completionWithURL:(TBHTTPURLCompletion)completion;
 + (TBHTTPTask *)get:(NSString *)url headers:(NSDictionary *)headers completionWithURL:(TBHTTPURLCompletion)completion;
 
 // JSON answers. `error` is set for network errors, for statuses >= 400 (code = the status, message from the body

@@ -18,6 +18,8 @@ path = os.path.join(app, "Info.plist")
 with open(path, "rb") as f:
     info = plistlib.load(f)
 
+if info.get("CFBundleIdentifier") != "com.minhtridotnet.tubie" or info.get("CFBundleExecutable") != "Tubie":
+    raise ValueError("Unexpected Tubie bundle identity")
 info["MinimumOSVersion"] = minimum
 info["UIRequiredDeviceCapabilities"] = ["arm64"]
 for key in ("UILaunchImages", "UILaunchImageFile", "UILaunchImageFile~iphone", "UILaunchImageFile~ipad"):

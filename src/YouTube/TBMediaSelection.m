@@ -119,12 +119,18 @@ static NSDictionary *TBParseAttributes(NSString *list)
 + (BOOL)legacyPlaylistIsCompatible:(NSString *)text baseURL:(NSURL *)base
 {
     if (![[text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] hasPrefix:@"#EXTM3U"]) return NO;
-    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if ([line hasPrefix:@"#EXT-X-MAP:"]) return NO;
-        if (!line.length || [line hasPrefix:@"#"]) continue;
-        NSString *ext = [[[[NSURL URLWithString:line relativeToURL:base] absoluteURL] pathExtension] lowercaseString];
-        if ([@[@"m4s", @"mp4", @"m4a", @"cmfv", @"cmfa"] containsObject:ext]) return NO;
+    NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSUInteger offset = 0;
+    while (offset < text.length) {
+        @autoreleasepool {
+            NSRange range = [text lineRangeForRange:NSMakeRange(offset, 0)];
+            offset = NSMaxRange(range);
+            NSString *line = [[text substringWithRange:range] stringByTrimmingCharactersInSet:whitespace];
+            if ([line hasPrefix:@"#EXT-X-MAP:"]) return NO;
+            if (!line.length || [line hasPrefix:@"#"]) continue;
+            NSString *ext = [[[[NSURL URLWithString:line relativeToURL:base] absoluteURL] pathExtension] lowercaseString];
+            if ([@[@"m4s", @"mp4", @"m4a", @"cmfv", @"cmfa"] containsObject:ext]) return NO;
+        }
     }
     if (TBTrackContains(text, @"#EXT-X-PART:") && !TBTrackContains(text, @"#EXTINF:") && !TBTrackContains(text, @"#EXT-X-STREAM-INF:")) return NO;
     return YES;
@@ -132,23 +138,36 @@ static NSDictionary *TBParseAttributes(NSString *list)
 
 + (NSTimeInterval)completedPlaylistDuration:(NSString *)text
 {
-    if (![[text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] hasPrefix:@"#EXTM3U"]) return 0;
+    if (!text.length) return 0;
+    NSCharacterSet *spaces = [NSCharacterSet whitespaceAndNewlineCharacterSet];
     NSTimeInterval total = 0, pending = 0;
-    BOOL ended = NO;
-    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if (!line.length) continue;
-        if ([line isEqualToString:@"#EXT-X-ENDLIST"]) { ended = YES; continue; }
-        if ([line hasPrefix:@"#EXTINF:"]) {
-            if (ended || pending > 0) return 0;
-            NSString *value = [[line substringFromIndex:8] componentsSeparatedByString:@","].firstObject;
-            NSScanner *scanner = [NSScanner scannerWithString:value ?: @""];
-            if (![scanner scanDouble:&pending] || ![scanner isAtEnd] || !isfinite(pending) || pending <= 0) return 0;
-        } else if (![line hasPrefix:@"#"]) {
-            if (ended || pending <= 0) return 0;
-            total += pending;
-            if (!isfinite(total)) return 0;
-            pending = 0;
+    BOOL ended = NO, started = NO;
+    // Walk one line at a time so a multi-hour manifest does not create an array of every line.
+    NSUInteger offset = 0;
+    while (offset < text.length) {
+        @autoreleasepool {
+            NSRange range = [text lineRangeForRange:NSMakeRange(offset, 0)];
+            offset = NSMaxRange(range);
+            NSString *line = [[text substringWithRange:range] stringByTrimmingCharactersInSet:spaces];
+            if (!line.length) continue;
+            if (!started) {
+                if (![line isEqualToString:@"#EXTM3U"]) return 0;
+                started = YES;
+                continue;
+            }
+            if ([line isEqualToString:@"#EXT-X-ENDLIST"]) { ended = YES; continue; }
+            if ([line hasPrefix:@"#EXTINF:"]) {
+                if (ended || pending > 0) return 0;
+                NSScanner *scanner = [NSScanner scannerWithString:line];
+                scanner.scanLocation = 8;
+                if (![scanner scanDouble:&pending] || !isfinite(pending) || pending <= 0) return 0;
+                if (!scanner.isAtEnd && ![scanner scanString:@"," intoString:NULL]) return 0;
+            } else if (![line hasPrefix:@"#"]) {
+                if (ended || pending <= 0) return 0;
+                total += pending;
+                if (!isfinite(total)) return 0;
+                pending = 0;
+            }
         }
     }
     return ended && pending == 0 ? total : 0;
@@ -157,35 +176,41 @@ static NSDictionary *TBParseAttributes(NSString *list)
 + (NSString *)legacyRecordingPlaylist:(NSString *)text baseURL:(NSURL *)base
 {
     if (![self legacyPlaylistIsCompatible:text baseURL:base] || [self completedPlaylistDuration:text] <= 0) return nil;
-    NSMutableArray *lines = [NSMutableArray array];
+    NSMutableString *result = [NSMutableString string];
     BOOL byteRanges = NO;
-    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if (!line.length || [line hasPrefix:@"#EXT-X-VERSION:"]) continue;
-        // Features requiring a newer media format or an incomplete/delta playlist cannot be downgraded.
-        if ([line hasPrefix:@"#EXT-X-MAP:"] || [line hasPrefix:@"#EXT-X-GAP"] || [line hasPrefix:@"#EXT-X-SKIP:"] ||
-            [line hasPrefix:@"#EXT-X-I-FRAMES-ONLY"] || [line hasPrefix:@"#EXT-X-DEFINE:"]) return nil;
-        if ([line hasPrefix:@"#EXT-X-KEY:"]) {
-            NSDictionary *attrs = TBParseAttributes([line substringFromIndex:@"#EXT-X-KEY:".length]);
-            if ([attrs[@"METHOD"] isEqualToString:@"NONE"] && attrs.count == 1) { [lines addObject:line]; continue; }
-            if (![attrs[@"METHOD"] isEqualToString:@"AES-128"] || ![attrs[@"URI"] length] ||
-                (attrs[@"KEYFORMAT"] && ![attrs[@"KEYFORMAT"] isEqualToString:@"identity"]) ||
-                (attrs[@"KEYFORMATVERSIONS"] && ![attrs[@"KEYFORMATVERSIONS"] isEqualToString:@"1"])) return nil;
-            for (NSString *name in attrs) if (![@[@"METHOD", @"URI", @"IV", @"KEYFORMAT", @"KEYFORMATVERSIONS"] containsObject:name]) return nil;
-            // Identity is the default HLS key format. Preserve the key URI and IV for the system player.
-            line = [NSString stringWithFormat:@"#EXT-X-KEY:METHOD=AES-128,URI=\"%@\"", attrs[@"URI"]];
-            if (attrs[@"IV"]) line = [line stringByAppendingFormat:@",IV=%@", attrs[@"IV"]];
+    NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSUInteger offset = 0;
+    while (offset < text.length) {
+        @autoreleasepool {
+            NSRange range = [text lineRangeForRange:NSMakeRange(offset, 0)];
+            offset = NSMaxRange(range);
+            NSString *line = [[text substringWithRange:range] stringByTrimmingCharactersInSet:whitespace];
+            if (!line.length || [line hasPrefix:@"#EXT-X-VERSION:"]) continue;
+            // Features requiring a newer media format or an incomplete/delta playlist cannot be downgraded.
+            if ([line hasPrefix:@"#EXT-X-MAP:"] || [line hasPrefix:@"#EXT-X-GAP"] || [line hasPrefix:@"#EXT-X-SKIP:"] ||
+                [line hasPrefix:@"#EXT-X-I-FRAMES-ONLY"] || [line hasPrefix:@"#EXT-X-DEFINE:"]) return nil;
+            if ([line hasPrefix:@"#EXT-X-KEY:"]) {
+                NSDictionary *attrs = TBParseAttributes([line substringFromIndex:@"#EXT-X-KEY:".length]);
+                if ([attrs[@"METHOD"] isEqualToString:@"NONE"] && attrs.count == 1) { [result appendFormat:@"%@\n", line]; continue; }
+                if (![attrs[@"METHOD"] isEqualToString:@"AES-128"] || ![attrs[@"URI"] length] ||
+                    (attrs[@"KEYFORMAT"] && ![attrs[@"KEYFORMAT"] isEqualToString:@"identity"]) ||
+                    (attrs[@"KEYFORMATVERSIONS"] && ![attrs[@"KEYFORMATVERSIONS"] isEqualToString:@"1"])) return nil;
+                for (NSString *name in attrs) if (![@[@"METHOD", @"URI", @"IV", @"KEYFORMAT", @"KEYFORMATVERSIONS"] containsObject:name]) return nil;
+                // Identity is the default HLS key format. Preserve the key URI and IV for the system player.
+                line = [NSString stringWithFormat:@"#EXT-X-KEY:METHOD=AES-128,URI=\"%@\"", attrs[@"URI"]];
+                if (attrs[@"IV"]) line = [line stringByAppendingFormat:@",IV=%@", attrs[@"IV"]];
+            }
+            if ([line hasPrefix:@"#EXT-X-BYTERANGE:"]) byteRanges = YES;
+            // A closed, complete segment list does not require low-latency or live reload hints.
+            if ([line hasPrefix:@"#EXT-X-PART:"] || [line hasPrefix:@"#EXT-X-PART-INF:"] || [line hasPrefix:@"#EXT-X-SERVER-CONTROL:"] ||
+                [line hasPrefix:@"#EXT-X-PRELOAD-HINT:"] || [line hasPrefix:@"#EXT-X-RENDITION-REPORT:"] || [line hasPrefix:@"#EXT-X-START:"]) continue;
+            [result appendFormat:@"%@\n", line];
         }
-        if ([line hasPrefix:@"#EXT-X-BYTERANGE:"]) byteRanges = YES;
-        // A closed, complete segment list does not require low-latency or live reload hints.
-        if ([line hasPrefix:@"#EXT-X-PART:"] || [line hasPrefix:@"#EXT-X-PART-INF:"] || [line hasPrefix:@"#EXT-X-SERVER-CONTROL:"] ||
-            [line hasPrefix:@"#EXT-X-PRELOAD-HINT:"] || [line hasPrefix:@"#EXT-X-RENDITION-REPORT:"] || [line hasPrefix:@"#EXT-X-START:"]) continue;
-        [lines addObject:line];
     }
-    if (!lines.count || ![lines[0] isEqualToString:@"#EXTM3U"]) return nil;
+    if (![result hasPrefix:@"#EXTM3U\n"]) return nil;
     // RFC 8216 version 3 permits fractional EXTINF; byte ranges require version 4.
-    [lines insertObject:byteRanges ? @"#EXT-X-VERSION:4" : @"#EXT-X-VERSION:3" atIndex:1];
-    return [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+    [result insertString:byteRanges ? @"#EXT-X-VERSION:4\n" : @"#EXT-X-VERSION:3\n" atIndex:@"#EXTM3U\n".length];
+    return result;
 }
 
 + (BOOL)duration:(NSTimeInterval)duration coversRecording:(NSTimeInterval)expected

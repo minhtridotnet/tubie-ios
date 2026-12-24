@@ -4,7 +4,7 @@
 
 
 // Everything the player needs for one video: how YouTube serves it and what this device can decode.
-// Standard videos prefer direct MP4. HLS and remuxed adaptive MP4 remain available as fallbacks.
+// Prefer direct MP4 for shorter videos and compatible HLS for videos of an hour or longer.
 @interface TBPlaybackSource : NSObject
 @property (nonatomic, strong) TBPlayerInfo *info;
 @property (nonatomic, strong) NSArray *variants;            // TBVariant, H.264 only, the device's limits applied, highest first

@@ -1,5 +1,6 @@
 #import "TBWatchQueue.h"
 #import "TBPlaybackLog.h"
+#import "TBDeviceFlow.h"
 #import <Foundation/Foundation.h>
 #import "TBPlaybackRequest.h"
 #import "TBInnertube.h"
@@ -166,6 +167,13 @@ static TBPlayerInfo *IndexedRecording(void)
 int main(void)
 {
     @autoreleasepool {
+        NSDictionary *customFields = TBDeviceTokenFields(@"test-id", @"test-secret", @"test-code", YES);
+        NSCAssert([customFields[@"device_code"] isEqual:@"test-code"] && !customFields[@"code"], @"Use the limited-input device_code field");
+        NSCAssert([customFields[@"grant_type"] isEqual:@"urn:ietf:params:oauth:grant-type:device_code"], @"Use the Google device grant");
+        NSDictionary *tvFields = TBDeviceTokenFields(@"test-id", @"test-secret", @"test-code", NO);
+        NSCAssert([tvFields[@"code"] isEqual:@"test-code"] && !tvFields[@"device_code"], @"Preserve the built-in TV flow");
+        NSCAssert(TBDevicePollingInterval(@"slow_down", 5, NO) == 10 && TBDevicePollingInterval(@"authorization_pending", 10, NO) == 10, @"Keep Google's slower interval");
+        NSCAssert(TBDevicePollingInterval(@"expired_token", 5, NO) == 0 && TBDevicePollingInterval(@"access_denied", 5, NO) == 0, @"Stop polling on terminal errors");
         NSArray *clients = [TBPlayerClient playbackClients];
         Reset();
         TBPlayerInfo *first = Info(nil, nil);
@@ -186,6 +194,41 @@ int main(void)
         while (pending.count) Deliver();
         NSCAssert(completions == 1 && !outer.cancelBlock, @"Finish exactly once and release the cancellation closure");
 
+        Reset();
+        for (NSNumber *duration in @[@3600, @10800, @17285]) {
+            Reset();
+            TBPlayerInfo *longVideo = Info(@"https://media.example/long.mp4", @"https://media.example/good.m3u8");
+            longVideo.lengthSeconds = duration.doubleValue;
+            longVideo.liveBroadcastEnded = duration.integerValue == 17285;
+            playerInfos[clients[0]] = longVideo;
+            completions = 0;
+            outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+                completions++;
+                NSCAssert(!error && source.hasHLS && source.info.lengthSeconds == duration.doubleValue, @"Use full HLS for long videos and recordings");
+            }];
+            while (pending.count) Deliver();
+            NSCAssert(completions == 1 && issued.count == 2 && [issued[1][@"label"] isEqual:@"HLS"], @"Avoid a redundant MP4 probe");
+        }
+        Reset();
+        TBPlayerInfo *longFallback = Info(@"https://media.example/long.mp4", @"https://media.example/bad.m3u8");
+        longFallback.lengthSeconds = 17285;
+        playerInfos[clients[0]] = longFallback;
+        completions = 0;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+            completions++;
+            NSCAssert(!error && !source.hasHLS && source.progressiveURL.length, @"Fall back to progressive video after a failed manifest");
+        }];
+        while (pending.count) Deliver();
+        NSCAssert(completions == 1 && issued.count == 3, @"Only probe the failed manifest once");
+        Reset();
+        playerInfos[clients[0]] = Info(@"https://media.example/long.mp4", @"https://media.example/good.m3u8");
+        ((TBPlayerInfo *)playerInfos[clients[0]]).lengthSeconds = 17285;
+        outer = [TBPlaybackRequest startVideo:@"test" clients:clients resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+            NSCAssert(NO, @"Cancelled long-video requests cannot start playback");
+        }];
+        Deliver();
+        [outer cancel];
+        Deliver();
         Reset();
         synchronousFirstPlayer = YES;
         playerInfos[clients[1]] = Info(@"https://media.example/mp4", nil);
@@ -442,6 +485,8 @@ int main(void)
         }
         TBPlaybackLog(@"Playback failure https://media.example/videoplayback?signature=private-value");
         TBPlaybackLog(@"Authorization: Bearer another-private-value");
+        TBPlaybackLog(@"device_code=private-value");
+        TBPlaybackLog(@"client_id=private-value");
         NSString *snapshot = TBPlaybackLogSnapshot();
         NSCAssert([snapshot rangeOfString:@"Playback failure [URL]"].location != NSNotFound, @"Keep safe playback context");
         NSCAssert([snapshot rangeOfString:@"private-value"].location == NSNotFound, @"Redact signed URLs and authorization");
