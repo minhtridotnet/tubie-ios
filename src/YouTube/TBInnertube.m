@@ -152,7 +152,7 @@ static TBVideo *TBVideoFromRenderer(NSDictionary *r)
     NSDictionary *owner = TBDict(r[@"ownerText"]) ?: (TBDict(r[@"shortBylineText"]) ?: TBDict(r[@"longBylineText"]));
     v.channelName = TBText(owner);
     v.channelId = TBBrowseIdIn(owner);
-    v.channelAvatarURL = TBArtworkURL(TBFindFirst(r[@"channelThumbnailSupportedRenderers"], @"thumbnail") ?: r[@"channelThumbnail"], 88);
+    v.channelAvatarURL = TBArtworkURL(TBFindFirst(r[@"channelThumbnailSupportedRenderers"], @"thumbnail") ?: r[@"channelThumbnail"], TBChannelArtworkWidth(88));
     v.descriptionSnippet = TBText(r[@"descriptionSnippet"]);
     if (!v.descriptionSnippet.length) {
         NSArray *snippets = TBArr(r[@"detailedMetadataSnippets"]);
@@ -226,7 +226,7 @@ static TBVideo *TBVideoFromLockup(NSDictionary *lockup)
     if (!v.publishedText.length) v.publishedText = TBText(meta[@"publishedTimeText"]) ?: TBText(lockup[@"publishedTimeText"]);
     v.viewCount = TBNumberFromText(v.viewsText);
     NSDictionary *avatar = TBFindFirst(meta[@"image"], @"avatarViewModel");
-    v.channelAvatarURL = TBArtworkURL(avatar ?: meta[@"image"], 88);
+    v.channelAvatarURL = TBArtworkURL(avatar ?: meta[@"image"], TBChannelArtworkWidth(88));
     if (!v.channelId.length) v.channelId = TBBrowseIdIn(meta[@"image"]);
     NSMutableArray *resumes = [NSMutableArray array];
     TBFindAll(lockup, @"thumbnailOverlayResumePlaybackRenderer", resumes, 0);
@@ -283,7 +283,7 @@ static TBChannel *TBChannelFromLockup(NSDictionary *lockup)
     if (![c.channelId hasPrefix:@"UC"]) return nil;
     NSDictionary *meta = TBDict(TBDict(lockup[@"metadata"])[@"lockupMetadataViewModel"]);
     c.title = TBText(meta[@"title"]);
-    c.avatarURL = TBArtworkURL(lockup[@"contentImage"], 160) ?: TBArtworkURL(meta[@"image"], 160);
+    c.avatarURL = TBArtworkURL(lockup[@"contentImage"], TBChannelArtworkWidth(160)) ?: TBArtworkURL(meta[@"image"], TBChannelArtworkWidth(160));
     NSArray *rows = TBArr(TBDict(TBDict(meta[@"metadata"])[@"contentMetadataViewModel"])[@"metadataRows"]);
     for (id row in rows) {
         for (id part in TBArr(TBDict(row)[@"metadataParts"])) {
@@ -316,7 +316,7 @@ static TBChannel *TBChannelFromRenderer(NSDictionary *r)
     c.channelId = TBStr(r[@"channelId"]) ?: TBBrowseIdIn(r[@"navigationEndpoint"]);
     if (!c.channelId.length) return nil;
     c.title = TBText(r[@"title"]);
-    c.avatarURL = TBArtworkURL(r[@"thumbnail"], 160);
+    c.avatarURL = TBArtworkURL(r[@"thumbnail"], TBChannelArtworkWidth(160));
     c.descriptionText = TBText(r[@"descriptionSnippet"]);
     // (YouTube swaps these two fields on the web: the one with "@" is the handle)
     for (NSString *text in @[ TBText(r[@"subscriberCountText"]) ?: @"", TBText(r[@"videoCountText"]) ?: @"" ]) {
@@ -398,7 +398,7 @@ static TBVideo *TBVideoFromTile(NSDictionary *tile)
         }
     }
     if (!v.channelAvatarURL.length) {
-        v.channelAvatarURL = TBArtworkURL(TBFindFirst(tile, @"channelThumbnail") ?: TBFindFirst(tile, @"avatar"), 88);
+        v.channelAvatarURL = TBArtworkURL(TBFindFirst(tile, @"channelThumbnail") ?: TBFindFirst(tile, @"avatar"), TBChannelArtworkWidth(88));
     }
     for (NSUInteger row = 1; row < lines.count; row++) {
         NSDictionary *line1 = TBDict(lines[row]);
@@ -574,6 +574,12 @@ static NSString *TBCommentCountLabel(NSString *text)
 + (TBHTTPTask *)call:(NSString *)endpoint body:(NSDictionary *)body client:(TBClient)client token:(NSString *)token
           completion:(void (^)(NSDictionary *response, NSError *error))completion
 {
+    return [self call:endpoint body:body client:client token:token processingQueue:NULL completion:completion];
+}
+
++ (TBHTTPTask *)call:(NSString *)endpoint body:(NSDictionary *)body client:(TBClient)client token:(NSString *)token
+     processingQueue:(dispatch_queue_t)queue completion:(void (^)(NSDictionary *response, NSError *error))completion
+{
     NSMutableDictionary *full = [body mutableCopy] ?: [NSMutableDictionary dictionary];
     NSString *language = [TBSettings contentLanguage];
     NSMutableDictionary *context = [[TBPlayerClient contextForClient:client language:language region:[TBSettings contentRegion]] mutableCopy];
@@ -594,7 +600,7 @@ static NSString *TBCommentCountLabel(NSString *text)
     context[@"client"] = clientDict;
     full[@"context"] = context;
     NSString *url = [NSString stringWithFormat:@"%@%@?prettyPrint=false", TBInnertubeBase, endpoint];
-    return [TBHTTP postJSON:url headers:headers object:full retries:1 completion:^(id json, NSInteger status, NSError *error) {
+    return [TBHTTP postJSON:url headers:headers object:full retries:1 processingQueue:queue completion:^(id json, NSInteger status, NSError *error) {
         NSDictionary *response = TBDict(json);
         if (!token.length) {
             NSString *freshVisitor = TBStr(TBDict(response[@"responseContext"])[@"visitorData"]);
@@ -742,7 +748,7 @@ static NSString *TBCommentCountLabel(NSString *text)
     c.channelId = TBStr(meta[@"externalId"]);
     c.title = TBStr(meta[@"title"]);
     c.descriptionText = TBStr(meta[@"description"]);
-    c.avatarURL = TBArtworkURL(meta[@"avatar"], 160);
+    c.avatarURL = TBArtworkURL(meta[@"avatar"], TBChannelArtworkWidth(160));
     NSString *vanity = TBStr(meta[@"vanityChannelUrl"]);
     NSRange at = [vanity rangeOfString:@"@"];
     if (at.location != NSNotFound) c.handle = [vanity substringFromIndex:at.location];
@@ -752,7 +758,7 @@ static NSString *TBCommentCountLabel(NSString *text)
     if (old) {
         if (!c.channelId.length) c.channelId = TBStr(old[@"channelId"]);
         if (!c.title.length) c.title = TBText(old[@"title"]);
-        if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(old[@"avatar"], 160);
+        if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(old[@"avatar"], TBChannelArtworkWidth(160));
         c.bannerURL = TBArtworkURL(old[@"banner"], TBChannelBannerWidth());
         c.subscribersText = TBText(old[@"subscriberCountText"]);
         c.videoCountText = TBText(old[@"videosCountText"]);
@@ -761,7 +767,7 @@ static NSString *TBCommentCountLabel(NSString *text)
     NSDictionary *page = TBDict(TBDict(TBDict(header[@"pageHeaderRenderer"])[@"content"])[@"pageHeaderViewModel"]);
     if (page) {
         if (!c.title.length) c.title = TBStr(TBDict(header[@"pageHeaderRenderer"])[@"pageTitle"]);
-        if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(TBFindFirst(page[@"image"], @"avatarViewModel"), 160);
+        if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(TBFindFirst(page[@"image"], @"avatarViewModel"), TBChannelArtworkWidth(160));
         c.bannerURL = TBArtworkURL(TBFindFirst(page[@"banner"], @"image"), TBChannelBannerWidth()) ?: c.bannerURL;
         NSArray *rows = TBArr(TBDict(TBDict(page[@"metadata"])[@"contentMetadataViewModel"])[@"metadataRows"]);
         for (id row in rows) {
@@ -1037,7 +1043,7 @@ static NSString *TBCommentCountLabel(NSString *text)
                 c.channelId = browseId;
                 c.title = TBText(entry[@"formattedTitle"]) ?: (TBText(entry[@"title"]) ?: (TBText(entry[@"text"]) ?: TBText(entry[@"accessibility"])));
                 if (!c.title.length) c.title = TBText(TBFindFirst(entry, @"text"));
-                c.avatarURL = TBArtworkURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"), 160);
+                c.avatarURL = TBArtworkURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"), TBChannelArtworkWidth(160));
                 [channels addObject:c];
             }
             if (channels.count > 0 || [[TBAccount shared] usesCustomOAuthClient]) {
@@ -1057,7 +1063,7 @@ static NSString *TBCommentCountLabel(NSString *text)
                     TBChannel *c = [[TBChannel alloc] init];
                     c.channelId = browseId;
                     c.title = TBText(entry[@"formattedTitle"]) ?: (TBText(entry[@"title"]) ?: TBText(entry[@"text"]));
-                    c.avatarURL = TBArtworkURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"), 160);
+                    c.avatarURL = TBArtworkURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"), TBChannelArtworkWidth(160));
                     [channels addObject:c];
                 }
                 if (channels.count > 0) {
@@ -1138,7 +1144,7 @@ static NSString *TBCommentCountLabel(NSString *text)
             TBChannel *c = [[TBChannel alloc] init];
             c.title = TBText(owner[@"title"]);
             c.channelId = TBBrowseIdIn(owner[@"title"]) ?: TBBrowseIdIn(owner[@"navigationEndpoint"]);
-            c.avatarURL = TBArtworkURL(owner[@"thumbnail"], 160);
+            c.avatarURL = TBArtworkURL(owner[@"thumbnail"], TBChannelArtworkWidth(160));
             c.subscribersText = TBText(owner[@"subscriberCountText"]);
             // Collaborative videos can have several separately linked names in the owner title.
             // Pair the first channel's name with its endpoint; an ambiguous avatar is fetched by channel ID.
@@ -1232,8 +1238,22 @@ static NSString *TBCommentCountLabel(NSString *text)
 
 + (TBHTTPTask *)comments:(NSString *)token completion:(void (^)(NSArray *comments, NSString *continuation, NSString *countText, NSError *error))completion
 {
-    return [self call:@"next" body:@{ @"continuation": token ?: @"" } client:TBClientWeb completion:^(NSDictionary *response, NSError *error) {
-        if (error) { completion(nil, nil, nil, error); return; }
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.minhtridotnet.tubie.comments", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0));
+    });
+    __block __weak TBHTTPTask *weakTask;
+    TBHTTPTask *task = [self call:@"next" body:@{ @"continuation": token ?: @"" } client:TBClientWeb token:nil processingQueue:queue completion:^(NSDictionary *response, NSError *error) {
+        TBHTTPTask *pending = weakTask;
+        if (pending.isCancelled) return;
+        if (error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!pending.isCancelled) completion(nil, nil, nil, error);
+            });
+            return;
+        }
         // the texts: entity payloads keyed by comment id
         NSMutableDictionary *payloads = [NSMutableDictionary dictionary];
         NSMutableDictionary *surfaces = [NSMutableDictionary dictionary];
@@ -1265,6 +1285,7 @@ static NSString *TBCommentCountLabel(NSString *text)
         NSMutableArray *comments = [NSMutableArray array];
         NSArray *sources = threads.count ? threads : viewModels;
         for (NSDictionary *source in sources) {
+            if (pending.isCancelled) return;
             NSDictionary *vm = threads.count ? (TBDict(TBDict(source[@"commentViewModel"])[@"commentViewModel"]) ?: TBDict(source[@"commentViewModel"])) : (TBDict(source[@"commentViewModel"]) ?: source);
             NSString *commentId = TBStr(vm[@"commentId"]);
             NSDictionary *payload = payloads[commentId ?: @""];
@@ -1329,8 +1350,13 @@ static NSString *TBCommentCountLabel(NSString *text)
         next = tokens.lastObject;
         NSDictionary *header = TBFindFirst(response, @"commentsHeaderRenderer");
         NSString *countText = TBText(header[@"countText"]) ?: TBText(header[@"commentsCount"]);
-        completion(comments, next, TBCommentCountLabel(countText), nil);
+        NSString *count = TBCommentCountLabel(countText);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!pending.isCancelled) completion(comments, next, count, nil);
+        });
     }];
+    weakTask = task;
+    return task;
 }
 
 #pragma mark - Player

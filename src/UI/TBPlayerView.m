@@ -170,8 +170,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         _slider.minimumValue = 0;
         _slider.maximumValue = 1;
         _slider.continuous = YES;
-        UIImage *played = [TBUtils imageWithColor:[t liveColor] size:CGSizeMake(4, 4)];
-        [_slider setMinimumTrackImage:[played stretchableImageWithLeftCapWidth:1 topCapHeight:1] forState:UIControlStateNormal];
+        _slider.minimumTrackTintColor = [t liveColor];
         _sponsorTrack = [[UIView alloc] initWithFrame:CGRectZero];
         _sponsorTrack.userInteractionEnabled = NO;
         _sponsorTrack.clipsToBounds = YES;

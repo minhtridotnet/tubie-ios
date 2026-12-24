@@ -108,12 +108,23 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 {
     [super viewWillAppear:animated];
     self.title = L(@"Settings");
+    if (TBIsPad() && [UIDevice currentDevice].systemVersion.integerValue < 6 &&
+        self.navigationController.viewControllers.count > 1) {
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:L(@"Back")
+            style:UIBarButtonItemStyleBordered target:self action:@selector(backFromSettings)];
+    }
     [self applyTheme];
     __weak TBSettingsViewController *weakSelf = self;
     [[TBImageLoader shared] diskUsage:^(unsigned long long bytes) {
         weakSelf.cacheSizeText = [TBUtils formatFileSize:bytes];
         [weakSelf.tableView reloadData];
     }];
+}
+
+- (void)backFromSettings
+{
+    if (self.navigationController.topViewController == self)
+        [self.navigationController popViewControllerAnimated:YES];
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -253,7 +264,10 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn]
             ? L(@"Subscriptions and likes are linked to the account. The watch history and \"watch later\" stay on this device: YouTube's API does not offer them.")
             : L(@"Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project.");
-        case TBSectionPlayback: return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
+        case TBSectionPlayback:
+            if ([TBUtils deviceIsOldGeneration])
+                return L(@"This device decodes H.264 up to 720p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
+            return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
         case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
         case TBSectionContent: return L(@"The language applies to Tubie and YouTube titles. The region controls explore pages. Static GIFs use less memory; large animations use a still preview.");

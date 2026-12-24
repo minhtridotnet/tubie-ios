@@ -11,6 +11,16 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
 
+// iOS 5 asks the presented navigation controller about rotation before its root page.
+@interface TBPadPageNavigationController : UINavigationController
+@end
+
+@implementation TBPadPageNavigationController
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation { return YES; }
+- (BOOL)shouldAutorotate { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+@end
+
 @implementation TBNavigator
 
 + (UIViewController *)presenterFrom:(UIViewController *)controller
@@ -42,7 +52,10 @@
     UIViewController *presenter = [self presenterFrom:controller];
     if ([self isPlayer:presenter]) {
         // from a player: the page opens in its own stack over the video
-        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+        BOOL legacyPad = TBIsPad() && [UIDevice currentDevice].systemVersion.integerValue < 6;
+        UINavigationController *nav = legacyPad ? [[TBPadPageNavigationController alloc] initWithRootViewController:page]
+                                                 : [[UINavigationController alloc] initWithRootViewController:page];
+        if (legacyPad) nav.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
         page.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(dismissPresented:)];
         nav.modalPresentationStyle = TBIsPad() ? UIModalPresentationFormSheet : UIModalPresentationFullScreen;
         [[TBTheme shared] applyToNavigationBar:nav.navigationBar];
@@ -56,7 +69,11 @@
 + (void)dismissPresented:(id)sender
 {
     UIViewController *top = [self presenterFrom:nil];
-    [top.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+    UIViewController *presenter = top.presentingViewController;
+    [presenter dismissViewControllerAnimated:YES completion:^{
+        if ([presenter isKindOfClass:[TBWatchViewController class]])
+            [(TBWatchViewController *)presenter restoreAfterPageDismissal];
+    }];
 }
 
 #pragma mark - Videos

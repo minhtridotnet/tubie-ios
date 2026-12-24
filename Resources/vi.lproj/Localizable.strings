@@ -319,6 +319,7 @@
 "This Mix could not be loaded." = "Không thể tải danh sách kết hợp này.";
 "This channel does not exist." = "Kênh này không tồn tại.";
 "This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\"." = "Thiết bị này giải mã H.264 tối đa 1080p ở 30 khung hình/giây; các chất lượng cao hơn bị loại khỏi chế độ \"Tự động\".";
+"This device decodes H.264 up to 720p at 30 frames per second; renditions beyond that are left out of \"Automatic\"." = "Thiết bị này giải mã H.264 tối đa 720p ở 30 khung hình/giây; các chất lượng cao hơn bị loại khỏi chế độ \"Tự động\".";
 "This live stream has not started yet." = "Buổi phát trực tiếp này chưa bắt đầu.";
 "This playlist does not exist or is private." = "Danh sách phát này không tồn tại hoặc ở chế độ riêng tư.";
 "This playlist is empty." = "Danh sách phát này trống.";

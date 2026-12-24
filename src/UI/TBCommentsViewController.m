@@ -20,6 +20,8 @@
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIActivityIndicatorView *footerSpinner;
 @property (nonatomic, strong) NSMutableSet *expandedComments;
+@property (nonatomic, strong) NSCache *rowHeights;
+@property (nonatomic) CGFloat measuredWidth;
 @property (nonatomic, strong) NSArray *savedComments;
 @property (nonatomic, copy) NSString *savedToken;
 @property (nonatomic, copy) NSString *savedNextToken;
@@ -42,6 +44,8 @@
         _token = [token copy];
         _comments = [NSMutableArray array];
         _expandedComments = [NSMutableSet set];
+        _rowHeights = [[NSCache alloc] init];
+        _rowHeights.countLimit = 256;
         self.title = title ?: L(@"Comments");
     }
     return self;
@@ -155,7 +159,15 @@
 - (void)setCreator:(TBChannel *)creator
 {
     _creator = creator;
-    if (self.isViewLoaded) [self.tableView reloadData];
+    if (!self.isViewLoaded || (self.inlinePanel && !self.inlineVisible)) return;
+    for (NSIndexPath *path in self.tableView.indexPathsForVisibleRows) {
+        if ((NSUInteger)path.row >= self.comments.count) continue;
+        TBComment *comment = self.comments[(NSUInteger)path.row];
+        if (comment.isHearted) {
+            TBCommentCell *cell = (TBCommentCell *)[self.tableView cellForRowAtIndexPath:path];
+            [cell showCreatorHeart:creator];
+        }
+    }
 }
 
 - (void)transitionRepliesOpening:(BOOL)opening change:(dispatch_block_t)change
@@ -163,7 +175,8 @@
     UIView *panel = self.tableView.superview;
     if (!panel.window || !self.inlineVisible) { change(); return; }
     CGSize size = panel.bounds.size;
-    UIGraphicsBeginImageContextWithOptions(size, YES, [UIScreen mainScreen].scale);
+    CGFloat scale = [TBUtils physicalMemoryMB] < 900 ? 1 : [TBUtils screenScale];
+    UIGraphicsBeginImageContextWithOptions(size, YES, scale);
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (context) [panel.layer renderInContext:context];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
@@ -338,9 +351,15 @@
         if (error) { s.nextToken = nil; return; }
         NSMutableSet *known = [NSMutableSet set];
         for (id c in s.comments) [known addObject:[c valueForKey:@"commentId"] ?: @""];
-        for (id c in comments) if (![known containsObject:[c valueForKey:@"commentId"] ?: @""]) [s.comments addObject:c];
-        s.nextToken = comments.count ? continuation : nil;
-        [s.tableView reloadData];
+        NSMutableArray *paths = [NSMutableArray array];
+        for (TBComment *comment in comments) {
+            if (comment.commentId.length && [known containsObject:comment.commentId]) continue;
+            if (comment.commentId.length) [known addObject:comment.commentId];
+            [paths addObject:[NSIndexPath indexPathForRow:(NSInteger)s.comments.count inSection:0]];
+            [s.comments addObject:comment];
+        }
+        s.nextToken = paths.count ? continuation : nil;
+        if (paths.count) [s.tableView insertRowsAtIndexPaths:paths withRowAnimation:UITableViewRowAnimationNone];
     }];
 }
 
@@ -357,7 +376,17 @@
     UIEdgeInsets safe = TBSafeAreaInsets(tableView);
     TBComment *comment = self.comments[(NSUInteger)indexPath.row];
     BOOL expanded = comment == self.parentComment || [self.expandedComments containsObject:comment.commentId.length ? (id)comment.commentId : comment];
-    return [TBCommentCell heightForComment:comment width:tableView.bounds.size.width - safe.left - safe.right expanded:expanded];
+    CGFloat width = floor(tableView.bounds.size.width - safe.left - safe.right);
+    if (width != self.measuredWidth) {
+        [self.rowHeights removeAllObjects];
+        self.measuredWidth = width;
+    }
+    NSArray *key = @[comment, @(expanded)];
+    NSNumber *cached = [self.rowHeights objectForKey:key];
+    if (cached) return cached.doubleValue;
+    CGFloat height = [TBCommentCell heightForComment:comment width:width expanded:expanded];
+    [self.rowHeights setObject:@(height) forKey:key];
+    return height;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -434,7 +463,7 @@
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
 {
     if ([cell isKindOfClass:[TBCommentCell class]]) [(TBCommentCell *)cell setMediaPreviewVisible:!self.inlinePanel || self.inlineVisible];
-    if (self.nextToken.length && !self.loading && indexPath.row >= (NSInteger)self.comments.count - 5) [self loadMore];
+    if ((!self.inlinePanel || self.inlineVisible) && self.nextToken.length && !self.loading && indexPath.row >= (NSInteger)self.comments.count - 5) [self loadMore];
 }
 
 - (void)tableView:(UITableView *)tableView didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath

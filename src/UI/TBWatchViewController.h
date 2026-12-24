@@ -16,6 +16,7 @@
 @property (nonatomic, strong) TBWatchQueue *playQueue;
 @property (nonatomic, strong) TBPlaylist *playlistToAttach;
 
+- (void)restoreAfterPageDismissal;
 - (void)loadVideo:(TBVideo *)video;
 - (void)attachPlaylist:(TBPlaylist *)playlist;
 - (void)seekToSeconds:(NSTimeInterval)seconds;

@@ -349,6 +349,7 @@
 "These reports use your existing sign-in. No additional server or Google Cloud setup is required." = "These reports use your existing sign-in. No additional server or Google Cloud setup is required.";
 "This channel does not exist." = "This channel does not exist.";
 "This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\"." = "This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".";
+"This device decodes H.264 up to 720p at 30 frames per second; renditions beyond that are left out of \"Automatic\"." = "This device decodes H.264 up to 720p at 30 frames per second; renditions beyond that are left out of \"Automatic\".";
 "This live stream has not started yet." = "This live stream has not started yet.";
 "This playlist does not exist or is private." = "This playlist does not exist or is private.";
 "This playlist is empty." = "This playlist is empty.";

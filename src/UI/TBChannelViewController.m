@@ -69,7 +69,7 @@
     self.avatar.contentMode = UIViewContentModeScaleAspectFill;
     self.avatar.clipsToBounds = YES;
     self.avatar.channelArtwork = YES;
-    self.avatar.maxPixels = 160;
+    self.avatar.maxPixels = TBChannelArtworkWidth(160);
     self.avatar.layer.borderWidth = 3;
     [self.header addSubview:self.avatar];
     self.nameLabel = [[UILabel alloc] initWithFrame:CGRectZero];

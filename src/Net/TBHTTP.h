@@ -29,6 +29,9 @@ typedef void (^TBJSONCompletion)(id json, NSInteger status, NSError *error);
 + (TBHTTPTask *)getJSON:(NSString *)url headers:(NSDictionary *)headers completion:(TBJSONCompletion)completion;
 + (TBHTTPTask *)postJSON:(NSString *)url headers:(NSDictionary *)headers object:(id)object retries:(NSInteger)retries
               completion:(TBJSONCompletion)completion;
+// For expensive responses, decode and run the parser on the supplied queue.
++ (TBHTTPTask *)postJSON:(NSString *)url headers:(NSDictionary *)headers object:(id)object retries:(NSInteger)retries
+         processingQueue:(dispatch_queue_t)queue completion:(TBJSONCompletion)completion;
 + (TBHTTPTask *)postForm:(NSString *)url fields:(NSDictionary *)fields completion:(TBJSONCompletion)completion;
 + (TBHTTPTask *)postForm:(NSString *)url headers:(NSDictionary *)headers fields:(NSDictionary *)fields completion:(TBJSONCompletion)completion;
 

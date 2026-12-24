@@ -99,8 +99,8 @@ static const CGFloat kRowThumbWidth = 136;
         _avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
         _avatar.contentMode = UIViewContentModeScaleAspectFill;
         _avatar.clipsToBounds = YES;
-        _avatar.maxPixels = 88;
-        _avatar.channelArtwork = TBIsPad();
+        _avatar.maxPixels = TBChannelArtworkWidth(88);
+        _avatar.channelArtwork = YES;
         [self.contentView addSubview:_avatar];
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _titleLabel.backgroundColor = [UIColor clearColor];
@@ -349,8 +349,8 @@ static const CGFloat kRowThumbWidth = 136;
         _avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
         _avatar.contentMode = UIViewContentModeScaleAspectFill;
         _avatar.clipsToBounds = YES;
-        _avatar.maxPixels = 88;
-        _avatar.channelArtwork = TBIsPad();
+        _avatar.maxPixels = TBChannelArtworkWidth(88);
+        _avatar.channelArtwork = YES;
         [self.contentView addSubview:_avatar];
         _nameLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _nameLabel.backgroundColor = [UIColor clearColor];
@@ -534,7 +534,8 @@ static const CGFloat kRowThumbWidth = 136;
     [self clearRelatedDetails];
     [self applyTheme];
     TBTheme *t = [TBTheme shared];
-    [self.thumbnail setImageURL:(video.videoId.length ? [video thumbnailURLForWidth:320] : video.thumbnailURL) placeholder:[t thumbnailPlaceholder]];
+    self.thumbnail.maxPixels = 320;
+    [self.thumbnail setImageURL:[video thumbnailURLForWidth:320] fallback:video.thumbnailURL placeholder:[t thumbnailPlaceholder]];
     [self.lengthPill setText:video.isLive ? L(@"LIVE") : video.lengthText image:video.isLive ? [t pillImageWithColor:[t liveColor]] : [t darkPillImage]];
     self.titleLabel.text = video.title.length ? video.title : L(@"Untitled");
     self.metaLabel.text = [video metaText];
@@ -631,6 +632,7 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, copy) NSArray *previewURLs;
 @property (nonatomic) TBCommentGIFMode mediaMode;
 @property (nonatomic) BOOL mediaActive;
+@property (nonatomic) BOOL mediaRequested;
 @end
 
 @implementation TBCommentCell
@@ -676,9 +678,9 @@ static const CGFloat kRowThumbWidth = 136;
     BOOL reply = [[comment valueForKey:@"isReply"] boolValue];
     BOOL accessory = !reply && [[comment valueForKey:@"replyCount"] integerValue] > 0;
     CGFloat textWidth = [self textWidthForCellWidth:width reply:reply accessory:accessory];
-    CGFloat textHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:expanded ? 0 : 4];
-    CGFloat fullHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:0];
-    if (!expanded && fullHeight > textHeight + 0.5) textHeight += 22;
+    BOOL truncated;
+    CGFloat textHeight = [TBLinkLabel heightForText:text font:[self textFont] width:textWidth maxLines:expanded ? 0 : 4 truncated:&truncated];
+    if (truncated) textHeight += 22;
     CGFloat mediaHeight = [[comment valueForKey:@"hasMediaAttachment"] boolValue] ? 104 : 0;
     return MAX(66, 10 + 18 + 2 + textHeight + mediaHeight + 4 + 16 + 10);
 }
@@ -691,7 +693,7 @@ static const CGFloat kRowThumbWidth = 136;
         _avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
         _avatar.contentMode = UIViewContentModeScaleAspectFill;
         _avatar.clipsToBounds = YES;
-        _avatar.maxPixels = 88;
+        _avatar.maxPixels = TBChannelArtworkWidth(88);
         _avatar.channelArtwork = YES;
         [self.contentView addSubview:_avatar];
         _authorLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -752,6 +754,7 @@ static const CGFloat kRowThumbWidth = 136;
 
 - (void)setMediaPreviewVisible:(BOOL)visible
 {
+    self.mediaRequested = visible;
     if (!visible) {
         self.mediaActive = NO;
         self.mediaGeneration++;
@@ -770,7 +773,8 @@ static const CGFloat kRowThumbWidth = 136;
 - (void)didMoveToWindow
 {
     [super didMoveToWindow];
-    [self setMediaPreviewVisible:self.window != nil];
+    if (!self.window) [self setMediaPreviewVisible:NO];
+    else if (self.mediaRequested) [self setMediaPreviewVisible:YES];
 }
 
 - (void)mediaMemoryWarning { [self setMediaPreviewVisible:NO]; }
@@ -808,7 +812,7 @@ static const CGFloat kRowThumbWidth = 136;
     TBTheme *theme = [TBTheme shared];
     if (!self.creatorHeart) {
         self.creatorAvatar = [[TBImageView alloc] initWithFrame:CGRectZero];
-        self.creatorAvatar.maxPixels = 88;
+        self.creatorAvatar.maxPixels = TBChannelArtworkWidth(88);
         self.creatorAvatar.channelArtwork = YES;
         self.creatorAvatar.clipsToBounds = YES;
         self.creatorAvatar.layer.cornerRadius = 8;
@@ -820,7 +824,7 @@ static const CGFloat kRowThumbWidth = 136;
     }
     self.creatorHeart.hidden = NO;
     self.creatorAvatar.hidden = !channel.avatarURL.length;
-    if (!self.creatorAvatar.hidden) [self.creatorAvatar setImageURL:channel.avatarURL placeholder:nil];
+    [self.creatorAvatar setImageURL:channel.avatarURL placeholder:nil];
     self.creatorHeart.accessibilityLabel = channel.title.length ?
         [NSString stringWithFormat:@"%@, %@", L(@"Hearted by creator"), channel.title] : L(@"Hearted by creator");
     [self setNeedsLayout];
@@ -857,7 +861,6 @@ static const CGFloat kRowThumbWidth = 136;
         self.mediaPlaceholder.text = [TBCommentCell mediaNameForComment:comment];
         self.mediaPlaceholder.textColor = [UIColor colorWithWhite:0.9 alpha:1];
         self.mediaPlaceholder.backgroundColor = [UIColor blackColor];
-        [self setMediaPreviewVisible:YES];
     }
     NSMutableArray *footer = [NSMutableArray array];
     NSString *likes = [comment valueForKey:@"likesText"];
@@ -867,7 +870,7 @@ static const CGFloat kRowThumbWidth = 136;
     self.creatorHeart.hidden = self.creatorAvatar.hidden = YES;
     self.footerLabel.text = [footer componentsJoinedByString:@"   "];
     self.footerLabel.textColor = [t secondaryTextColor];
-    self.avatar.maxPixels = [[comment valueForKey:@"isReply"] boolValue] ? 68 : 88;
+    self.avatar.maxPixels = TBChannelArtworkWidth([[comment valueForKey:@"isReply"] boolValue] ? 68 : 88);
     [self.avatar setImageURL:[comment valueForKey:@"authorAvatarURL"] placeholder:[t avatarPlaceholderWithSize:36]];
     [t setDisclosureIndicatorForCell:self enabled:replies > 0 && ![[comment valueForKey:@"isReply"] boolValue]];
     self.selectionStyle = replies > 0 ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;
@@ -888,11 +891,11 @@ static const CGFloat kRowThumbWidth = 136;
     UIEdgeInsets safe = TBSafeAreaInsets(self);
     CGFloat w = [TBCommentCell textWidthForCellWidth:self.bounds.size.width - safe.left - safe.right reply:reply accessory:self.accessoryType != UITableViewCellAccessoryNone || self.accessoryView != nil];
     self.authorLabel.frame = CGRectMake(x, 10, w, 16);
-    CGFloat textHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:self.expandedText ? 0 : 4];
-    CGFloat fullHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:0];
+    BOOL truncated;
+    CGFloat textHeight = [TBLinkLabel heightForText:self.bodyLabel.text font:self.bodyLabel.font width:w maxLines:self.expandedText ? 0 : 4 truncated:&truncated];
     self.bodyLabel.frame = CGRectMake(x, 28, w, textHeight);
     CGFloat bottom = CGRectGetMaxY(self.bodyLabel.frame);
-    self.readMoreButton.hidden = self.expandedText || fullHeight <= textHeight + 0.5;
+    self.readMoreButton.hidden = !truncated;
     if (!self.readMoreButton.hidden) {
         self.readMoreButton.frame = CGRectMake(x, bottom, w, 22);
         bottom += 22;

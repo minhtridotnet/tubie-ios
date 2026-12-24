@@ -24,6 +24,7 @@
 
 // The height the text takes at this width (maxLines 0 = every line): the very layout the label draws
 + (CGFloat)heightForText:(NSString *)text font:(UIFont *)font width:(CGFloat)width maxLines:(NSInteger)maxLines;
++ (CGFloat)heightForText:(NSString *)text font:(UIFont *)font width:(CGFloat)width maxLines:(NSInteger)maxLines truncated:(BOOL *)truncated;
 // The links of a text (TBTextLink, sorted): YouTube's marks, then the addresses written where they do not overlap
 + (NSArray *)linksInText:(NSString *)text knownLinks:(NSArray *)knownLinks;
 

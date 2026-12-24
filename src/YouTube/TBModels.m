@@ -199,9 +199,14 @@ NSString *TBThumbnailURL(id node)
     return TBArtworkURL(node, 0);
 }
 
+NSInteger TBChannelArtworkWidth(NSInteger retinaWidth)
+{
+    return [TBUtils screenScale] > 1 ? retinaWidth : retinaWidth / 2;
+}
+
 NSInteger TBChannelBannerWidth(void)
 {
-    return [TBUtils screenScale] > 1 && [TBUtils physicalMemoryMB] >= 900 ? 2048 : 1280;
+    return TBChannelArtworkWidth(960);
 }
 
 long long TBNumberFromText(NSString *text)

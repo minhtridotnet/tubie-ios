@@ -201,11 +201,30 @@ static const NSInteger TBMaxRedirects = 5;
 + (TBHTTPTask *)postJSON:(NSString *)url headers:(NSDictionary *)headers object:(id)object retries:(NSInteger)retries
               completion:(TBJSONCompletion)completion
 {
+    return [self postJSON:url headers:headers object:object retries:retries processingQueue:NULL completion:completion];
+}
+
++ (TBHTTPTask *)postJSON:(NSString *)url headers:(NSDictionary *)headers object:(id)object retries:(NSInteger)retries
+         processingQueue:(dispatch_queue_t)queue completion:(TBJSONCompletion)completion
+{
     NSMutableDictionary *h = [NSMutableDictionary dictionaryWithDictionary:headers ?: @{}];
     if (!h[@"Accept"]) h[@"Accept"] = @"application/json";
     if (!h[@"Content-Type"]) h[@"Content-Type"] = @"application/json";
     NSData *body = [TBUtils JSONDataFromObject:object] ?: [NSData data];
-    return [self request:@"POST" url:url headers:h body:body retries:retries completion:[self jsonHandler:completion]];
+    TBHTTPCompletion handler = [self jsonHandler:completion];
+    if (!queue) return [self request:@"POST" url:url headers:h body:body retries:retries completion:handler];
+
+    __block __weak TBHTTPTask *weakTask;
+    TBHTTPTask *task = [self request:@"POST" url:url headers:h body:body retries:retries completion:^(NSInteger status, NSData *data, NSDictionary *responseHeaders, NSError *error) {
+        TBHTTPTask *pending = weakTask;
+        dispatch_async(queue, ^{
+            @autoreleasepool {
+                if (!pending.isCancelled) handler(status, data, responseHeaders, error);
+            }
+        });
+    }];
+    weakTask = task;
+    return task;
 }
 
 + (TBHTTPTask *)postForm:(NSString *)url headers:(NSDictionary *)headers fields:(NSDictionary *)fields completion:(TBJSONCompletion)completion

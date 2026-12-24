@@ -731,6 +731,16 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     // (avatars arrive after the rows were drawn)
 }
 
+- (void)restoreAfterPageDismissal
+{
+    if (!self.isViewLoaded || !self.view.window || self.presentedViewController) return;
+    self.watchVisible = YES;
+    [self updateStatusBar];
+    [self restoreVideoSurface];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+}
+
 - (void)restoreVideoSurface
 {
     if (self.inBackground || self.minimizeDragging || self.sessionToAdopt || !self.isViewLoaded || !self.view.window) return;
@@ -3044,6 +3054,12 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
 }
 
+- (NSString *)commentsTitle
+{
+    NSString *count = self.info.commentCountText;
+    return count.length ? [NSString stringWithFormat:@"%@ (%@)", L(@"Comments"), count] : L(@"Comments");
+}
+
 - (NSString *)descriptionText
 {
     return self.info.descriptionText.length ? self.info.descriptionText : self.source.info.shortDescription;
@@ -3155,7 +3171,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             avatar.clipsToBounds = YES;
             avatar.layer.cornerRadius = 20;
             avatar.channelArtwork = YES;
-            avatar.maxPixels = 88;
+            avatar.maxPixels = TBChannelArtworkWidth(88);
             [avatar setImageURL:self.info.channel.avatarURL ?: self.video.channelAvatarURL placeholder:[t avatarPlaceholderWithSize:40]];
             cell.imageView.image = [t avatarPlaceholderWithSize:40];   // (reserves the room; the real picture sits on top)
             [cell.contentView addSubview:avatar];
@@ -3190,7 +3206,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
             [t styleCell:cell];
             NSString *count = self.info.commentCountText;
-            cell.textLabel.text = count.length ? [NSString stringWithFormat:@"%@ (%@)", L(@"Comments"), count] : L(@"Comments");
+            cell.textLabel.text = [self commentsTitle];
             if (self.info.commentsDisabled) cell.detailTextLabel.text = L(@"Off");
             else if (!self.info.commentsToken.length && !count.length) cell.detailTextLabel.text = L(@"Unavailable");
             [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:YES];
@@ -3271,7 +3287,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                         TBWatchViewController *s = weakSelf;
                         if (count.length && [s.video.videoId isEqualToString:videoId]) {
                             s.info.commentCountText = count;
-                            [s reloadWatchTables];
+                            NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:TBWatchSectionComments];
+                            UITableViewCell *cell = [s.tableView cellForRowAtIndexPath:path];
+                            cell.textLabel.text = [s commentsTitle];
                         }
                     };
                     comments.closeInlinePanel = ^{
@@ -3280,6 +3298,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                         [s animateCommentsVisible:NO];
                     };
                     self.commentsPanel = comments;
+                    // viewDidLoad creates the header. Attach it outside the scrolling table.
+                    [comments view];
                     [self installPanel:comments header:comments.inlineNavigationView];
                 }
             }

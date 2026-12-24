@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.5.11 (24/12/2026)
+## 0.5.11 (25/12/2026)
+
+- Restore the comments header and Back button, move parsing off the main thread and reduce layout work during playback.
+- Improve iPad navigation, correct older devices’ playback limits and use the native red scrubber.
+- Reduce channel artwork sizes and use 320×180 thumbnails in Up Next.
 
 - Fix the iOS 5.1.1 launch crash in Foundation collection lookups and allow paused devices to sleep.
 - Refine mini-player transitions, progress indicators, zoom, caption notices and loop restarts.

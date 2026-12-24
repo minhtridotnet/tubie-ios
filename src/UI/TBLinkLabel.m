@@ -26,6 +26,7 @@
 @property (nonatomic) CGFloat ascent;           // the baseline below the top of a line
 @property (nonatomic) CGFloat width;
 @property (nonatomic) CGFloat height;
+@property (nonatomic) BOOL truncated;
 @end
 
 @implementation TBLinkLayout
@@ -113,6 +114,7 @@ static TBLinkLayout *TBMakeLayout(NSString *text, UIFont *font, CGFloat width, N
         }
         [lines addObject:entry];
     }
+    layout.truncated = shown < count;
     layout.lines = lines;
     layout.height = shown * layout.lineHeight;
     CFRelease(frame);
@@ -193,7 +195,14 @@ static BOOL TBLooksLikeAddress(NSString *shown, NSURL *url)
 
 + (CGFloat)heightForText:(NSString *)text font:(UIFont *)font width:(CGFloat)width maxLines:(NSInteger)maxLines
 {
-    return TBLayoutFor(TBTrimmedText(text), font ?: [UIFont systemFontOfSize:14], width, maxLines).height;
+    return [self heightForText:text font:font width:width maxLines:maxLines truncated:NULL];
+}
+
++ (CGFloat)heightForText:(NSString *)text font:(UIFont *)font width:(CGFloat)width maxLines:(NSInteger)maxLines truncated:(BOOL *)truncated
+{
+    TBLinkLayout *layout = TBLayoutFor(TBTrimmedText(text), font ?: [UIFont systemFontOfSize:14], width, maxLines);
+    if (truncated) *truncated = layout.truncated;
+    return layout.height;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
