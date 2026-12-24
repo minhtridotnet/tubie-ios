@@ -1381,6 +1381,7 @@ static NSString *TBGenerateCPN(void)
         candidate.itag = TBInt(format[@"itag"]);
         candidate.height = [TBPlayerClient progressiveHeightForFormat:format];
         candidate.duration = TBDbl(format[@"approxDurationMs"]) / 1000.0;
+        candidate.languageCode = TBStr(TBDict(format[@"audioTrack"])[@"languageCode"]);
         candidate.audioTrackId = TBStr(TBDict(format[@"audioTrack"])[@"id"]);
         candidate.audioTrackName = TBText(TBDict(format[@"audioTrack"])[@"displayName"]);
         candidate.audioRank = [TBMediaSelection audioRankForFormat:format trackRanks:trackRanks];
@@ -1437,6 +1438,7 @@ static NSString *TBGenerateCPN(void)
         if (audio) info.bestAudioRank = MAX(info.bestAudioRank, d.audioRank);
         d.isDefaultAudio = d.audioRank >= TBAudioDefault;
         d.audioTrackName = TBText(track[@"displayName"]);
+        d.languageCode = TBStr(track[@"languageCode"]);
         d.audioTrackId = TBStr(track[@"id"]);
         if (d.indexEnd <= d.indexStart || d.indexEnd > 2000000) {
             if (!info.liveBroadcastEnded || d.contentLength <= 0 || d.duration <= 0 || d.indexEnd > 2000000) continue;

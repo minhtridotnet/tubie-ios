@@ -11,6 +11,7 @@
 @property (nonatomic, strong) id audioChoice; // explicit TBAudioRendition or TBProgressiveFormat, nil = automatic
 - (NSArray *)availableVariants;
 - (NSArray *)availableAudioChoices;
+- (NSArray *)audioChoicesForLanguage:(NSString *)language;
 @property (nonatomic, strong) NSArray *audioRenditions;     // TBAudioRendition (empty when the sound is inside the pictures)
 @property (nonatomic, copy) NSString *progressiveURL;       // fallback / shorts
 @property (nonatomic) NSInteger progressiveHeight;

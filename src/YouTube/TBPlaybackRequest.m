@@ -234,7 +234,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 {
     self.source.audioRank = rank;
     self.source.selectionKey = key;
-    if (rank < TBAudioUnknown || (self.source.info.hasAlternativeAudio && self.source.info.bestAudioRank == TBAudioOriginal && rank < TBAudioOriginal)) self.seekingOriginal = YES;
+    if (rank < TBAudioUnknown || (rank < TBAudioOriginal && self.source.info.hasAlternativeAudio)) self.seekingOriginal = YES;
     if (self.seekingOriginal && rank < TBAudioOriginal) {
         if (!self.deferredAudioSource || rank > self.deferredAudioSource.audioRank) self.deferredAudioSource = self.source;
         self.source = [[TBPlaybackSource alloc] init];
@@ -274,6 +274,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     sound.name = info.dashAudio.audioTrackName.length ? info.dashAudio.audioTrackName : @"Default";
     sound.url = info.dashAudio.url;
     sound.dash = info.dashAudio;
+    sound.languageCode = info.dashAudio.languageCode;
     sound.audioRank = info.dashAudio.audioRank;
     if (!self.recordingOnly) {
         NSMutableArray *alternates = [NSMutableArray array];
@@ -284,6 +285,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
             track.name = format.audioTrackName.length ? format.audioTrackName : format.audioTrackId;
             track.url = format.url;
             track.dash = format;
+            track.languageCode = format.languageCode;
             track.audioRank = format.audioRank;
             [alternates addObject:track];
         }
@@ -388,6 +390,11 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         self.source.variants = variants;
         self.source.audioRenditions = audio;
         TBAudioRank rank = [(TBVariant *)variants.firstObject audioRank];
+        if (rank < TBAudioOriginal && !info.isLive) {
+            for (TBAudioRendition *track in audio) {
+                if (track.alternates.count || audio.count > 1) self.seekingOriginal = YES;
+            }
+        }
         if ((action == TBHLSLongVideoFallback || action == TBHLSLongResolverFallback) && rank < info.progressiveAudioRank) {
             self.source = [[TBPlaybackSource alloc] init];
             [self continueAfterHLS:info action:action];

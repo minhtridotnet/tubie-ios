@@ -433,3 +433,10 @@
 "Use a TVs and Limited Input devices client with YouTube Data API v3 enabled." = "Použijte klienta pro televizory a zařízení s omezeným vstupem se zapnutým YouTube Data API v3.";
 "Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project." = "Přihlaste se pomocí klienta Google pro televizory a zařízení s omezeným vstupem. V jeho projektu zapněte YouTube Data API v3.";
 "Google client ID and secret" = "ID a tajný klíč klienta Google";
+"Original" = "Původní";
+"Delete" = "Smazat";
+"On this device" = "V tomto zařízení";
+"On this device and in your account" = "V tomto zařízení a ve vašem účtu";
+"Remove from recent searches?" = "Odstranit z nedávných hledání?";
+"Remove from watch history?" = "Odstranit z historie sledování?";
+"Clear watch history?" = "Vymazat historii sledování?";

@@ -35,6 +35,11 @@
 @property (nonatomic) BOOL ended;
 @property (nonatomic) BOOL loopVideo;
 @property (nonatomic) BOOL loopingSeek;
+@property (nonatomic) NSTimeInterval restartStarted;
+@property (nonatomic) BOOL rebuiltForRestart;
+- (void)restartWithCompletion:(void (^)(BOOL finished))completion;
+- (void)resetRestart;
+- (BOOL)restartTimedOutAt:(NSTimeInterval)now;
 @property (nonatomic) NSUInteger proxyGeneration;
 @property (nonatomic) float playbackRate;   // the speed this item plays at (0 = normal)
 @property (nonatomic) float chosenRate;
@@ -61,6 +66,7 @@
 - (void)showSession:(TBPlaybackSession *)session;   // adopt a session and float the bar
 - (void)resumeSessionIfNeeded:(TBPlaybackSession *)session;
 - (CGRect)videoRectInView:(UIView *)view;
+- (UIView *)barPreviewInView:(UIView *)view title:(NSString *)title playing:(BOOL)playing replay:(BOOL)replay;
 - (void)animateExpansionOfSession:(TBPlaybackSession *)session toView:(UIView *)view animations:(dispatch_block_t)animations completion:(dispatch_block_t)completion;
 - (void)finishExpansionOfSession:(TBPlaybackSession *)session; // hide the bar after the watch surface attaches
 - (void)suspendForShorts:(id)token;

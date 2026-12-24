@@ -5,6 +5,18 @@
 #include <sys/sysctl.h>
 #include <math.h>
 
+@interface TBHistoryAlert : RetroAlertView <UIAlertViewDelegate>
+@property (nonatomic, copy) dispatch_block_t confirmation;
+@end
+
+@implementation TBHistoryAlert
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex
+{
+    if (buttonIndex != alertView.cancelButtonIndex && self.confirmation) self.confirmation();
+    self.confirmation = nil;
+}
+@end
+
 @implementation TBUtils
 
 #pragma mark - Formatting
@@ -358,6 +370,15 @@ static BOOL TBCodePointHasNoGlyph(UTF32Char c)
 {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     return [self ensureDirectory:paths[0]];
+}
+
++ (void)confirmHistoryDeletion:(NSString *)title message:(NSString *)message completion:(dispatch_block_t)completion
+{
+    TBHistoryAlert *alert = [[TBHistoryAlert alloc] initWithTitle:title message:message delegate:nil
+        cancelButtonTitle:L(@"Cancel") otherButtonTitles:L(@"Delete"), nil];
+    alert.delegate = alert;
+    alert.confirmation = completion;
+    [alert show];
 }
 
 + (void)alertWithTitle:(NSString *)title message:(NSString *)message

@@ -460,6 +460,8 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, strong) TBPillLabel *lengthPill;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) UILabel *channelLabel;
+@property (nonatomic, strong) UILabel *viewsIcon;
 @property (nonatomic, strong) UIView *progressTrack;
 @property (nonatomic, strong) UIView *progressBar;
 @property (nonatomic) double progress;
@@ -509,11 +511,19 @@ static const CGFloat kRowThumbWidth = 136;
     [t styleCell:self];
     self.titleLabel.textColor = [t primaryTextColor];
     self.metaLabel.textColor = [t secondaryTextColor];
+    self.channelLabel.textColor = self.viewsIcon.textColor = [t secondaryTextColor];
     self.progressBar.backgroundColor = [t liveColor];
+}
+
+- (void)clearRelatedDetails
+{
+    self.channelLabel.hidden = self.viewsIcon.hidden = YES;
+    self.metaLabel.numberOfLines = 2;
 }
 
 - (void)configureWithVideo:(TBVideo *)video
 {
+    [self clearRelatedDetails];
     [self applyTheme];
     TBTheme *t = [TBTheme shared];
     [self.thumbnail setImageURL:(video.videoId.length ? [video thumbnailURLForWidth:320] : video.thumbnailURL) placeholder:[t thumbnailPlaceholder]];
@@ -528,18 +538,36 @@ static const CGFloat kRowThumbWidth = 136;
 - (void)configureWithRelatedVideo:(TBVideo *)video
 {
     [self configureWithVideo:video];
+    if (!self.channelLabel) {
+        self.channelLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        self.channelLabel.font = self.metaLabel.font;
+        self.channelLabel.backgroundColor = [UIColor clearColor];
+        self.channelLabel.lineBreakMode = UILineBreakModeTailTruncation;
+        self.channelLabel.numberOfLines = 1;
+        [self.contentView addSubview:self.channelLabel];
+        self.viewsIcon = [[UILabel alloc] initWithFrame:CGRectZero];
+        self.viewsIcon.backgroundColor = [UIColor clearColor];
+        self.viewsIcon.font = [UIFont systemFontOfSize:9];
+        self.viewsIcon.text = @"▶";
+        [self.contentView addSubview:self.viewsIcon];
+    }
+    self.channelLabel.hidden = NO;
+    self.channelLabel.text = video.channelName;
+    self.channelLabel.textColor = self.viewsIcon.textColor = self.metaLabel.textColor;
     NSString *date = video.publishedText;
     if (!date.length && video.publishedAt) date = [TBUtils formatRelativeDate:video.publishedAt];
-    if (!date.length || video.isLive) return;
     NSString *views = video.viewsText;
     if (!views.length && video.viewCount > 0)
         views = [NSString stringWithFormat:L(@"%@ views"), [TBUtils formatCount:(NSInteger)MIN(video.viewCount, (long long)NSIntegerMax)]];
-    NSString *details = views.length ? [NSString stringWithFormat:@"%@ · %@", date, views] : date;
-    self.metaLabel.text = video.channelName.length ? [NSString stringWithFormat:@"%@\n%@", video.channelName, details] : details;
+    self.viewsIcon.hidden = !views.length;
+    self.metaLabel.numberOfLines = 1;
+    self.metaLabel.lineBreakMode = UILineBreakModeTailTruncation;
+    self.metaLabel.text = views.length && date.length ? [NSString stringWithFormat:@"%@ · %@", views, date] : (views.length ? views : date);
 }
 
 - (void)configureWithPlaylist:(TBPlaylist *)playlist
 {
+    [self clearRelatedDetails];
     [self applyTheme];
     TBTheme *t = [TBTheme shared];
     [self.thumbnail setImageURL:playlist.thumbnailURL placeholder:[t thumbnailPlaceholder]];
@@ -565,7 +593,12 @@ static const CGFloat kRowThumbWidth = 136;
     CGFloat x = 8 + tw + 10;
     CGFloat w = b.size.width - x - 10;
     self.titleLabel.frame = CGRectMake(x, 7, w, 34);
-    self.metaLabel.frame = CGRectMake(x, 43, w, 30);
+    if (self.channelLabel && !self.channelLabel.hidden) {
+        self.channelLabel.frame = CGRectMake(x, 42, w, 16);
+        CGFloat iconWidth = self.viewsIcon.hidden ? 0 : 12;
+        self.viewsIcon.frame = CGRectMake(x, 58, iconWidth, 16);
+        self.metaLabel.frame = CGRectMake(x + iconWidth, 58, MAX(0, w - iconWidth), 16);
+    } else self.metaLabel.frame = CGRectMake(x, 43, w, 30);
 }
 
 @end
@@ -579,6 +612,8 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, strong) UIButton *readMoreButton;
 @property (nonatomic) BOOL expandedText;
 @property (nonatomic, strong) UILabel *footerLabel;
+@property (nonatomic, strong) TBImageView *creatorAvatar;
+@property (nonatomic, strong) UIImageView *creatorHeart;
 @property (nonatomic, strong) UIImageView *mediaPreview;
 @property (nonatomic, strong) UILabel *mediaPlaceholder;
 @property (nonatomic, strong) id mediaToken;
@@ -758,6 +793,28 @@ static const CGFloat kRowThumbWidth = 136;
     [self clearMediaPreview];
 }
 
+- (void)showCreatorHeart:(TBChannel *)channel
+{
+    TBTheme *theme = [TBTheme shared];
+    if (!self.creatorHeart) {
+        self.creatorAvatar = [[TBImageView alloc] initWithFrame:CGRectZero];
+        self.creatorAvatar.maxPixels = 40;
+        self.creatorAvatar.clipsToBounds = YES;
+        self.creatorAvatar.layer.cornerRadius = 8;
+        self.creatorAvatar.contentMode = UIViewContentModeScaleAspectFill;
+        [self.contentView addSubview:self.creatorAvatar];
+        self.creatorHeart = [[UIImageView alloc] initWithImage:[theme creatorHeartIcon]];
+        self.creatorHeart.isAccessibilityElement = YES;
+        [self.contentView addSubview:self.creatorHeart];
+    }
+    self.creatorHeart.hidden = NO;
+    self.creatorAvatar.hidden = !channel.avatarURL.length;
+    if (!self.creatorAvatar.hidden) [self.creatorAvatar setImageURL:channel.avatarURL placeholder:nil];
+    self.creatorHeart.accessibilityLabel = channel.title.length ?
+        [NSString stringWithFormat:@"%@, %@", L(@"Hearted by creator"), channel.title] : L(@"Hearted by creator");
+    [self setNeedsLayout];
+}
+
 - (void)readMoreTapped { if (self.onReadMore) self.onReadMore(); }
 
 - (void)configureWithComment:(id)comment expanded:(BOOL)expanded
@@ -796,7 +853,7 @@ static const CGFloat kRowThumbWidth = 136;
     if (likes.length) [footer addObject:[NSString stringWithFormat:L(@"%@ likes"), likes]];
     NSInteger replies = [[comment valueForKey:@"replyCount"] integerValue];
     if (replies > 0) [footer addObject:[NSString stringWithFormat:L(@"%ld replies"), (long)replies]];
-    if ([[comment valueForKey:@"isHearted"] boolValue]) [footer addObject:L(@"Hearted by creator")];
+    self.creatorHeart.hidden = self.creatorAvatar.hidden = YES;
     self.footerLabel.text = [footer componentsJoinedByString:@"   "];
     self.footerLabel.textColor = [t secondaryTextColor];
     [self.avatar setImageURL:[comment valueForKey:@"authorAvatarURL"] placeholder:[t avatarPlaceholderWithSize:36]];
@@ -833,7 +890,15 @@ static const CGFloat kRowThumbWidth = 136;
         self.mediaPreview.frame = self.mediaPlaceholder.frame = mediaFrame;
         bottom = CGRectGetMaxY(mediaFrame);
     }
-    self.footerLabel.frame = CGRectMake(x, bottom + 4, w, 16);
+    CGFloat footerWidth = w;
+    if (self.creatorHeart && !self.creatorHeart.hidden) {
+        CGFloat badgeWidth = self.creatorAvatar.hidden ? 12 : 22;
+        footerWidth = MIN(MAX(0, w - badgeWidth - 6), ceil([self.footerLabel.text sizeWithFont:self.footerLabel.font].width));
+        CGFloat badgeX = x + footerWidth + (footerWidth > 0 ? 6 : 0);
+        self.creatorAvatar.frame = CGRectMake(badgeX, bottom + 3, 16, 16);
+        self.creatorHeart.frame = CGRectMake(badgeX + (self.creatorAvatar.hidden ? 0 : 10), bottom + 8, 12, 12);
+    }
+    self.footerLabel.frame = CGRectMake(x, bottom + 4, footerWidth, 16);
 }
 
 @end

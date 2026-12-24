@@ -378,27 +378,21 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
 {
     return [self cachedImage:@"tab-library" builder:^UIImage *{
         return TBDrawImage(CGSizeMake(30, 30), ^(CGContextRef ctx) {
-            // a clock with an arrow around it: history and what was kept for later
-            [[UIColor blackColor] setStroke];
+            UIBezierPath *folder = [UIBezierPath bezierPath];
+            [folder moveToPoint:CGPointMake(2, 7)];
+            [folder addLineToPoint:CGPointMake(2, 5)];
+            [folder addQuadCurveToPoint:CGPointMake(4, 3) controlPoint:CGPointMake(2, 3)];
+            [folder addLineToPoint:CGPointMake(11, 3)];
+            [folder addLineToPoint:CGPointMake(15, 7)];
+            [folder addLineToPoint:CGPointMake(26, 7)];
+            [folder addQuadCurveToPoint:CGPointMake(28, 9) controlPoint:CGPointMake(28, 7)];
+            [folder addLineToPoint:CGPointMake(28, 24)];
+            [folder addQuadCurveToPoint:CGPointMake(26, 26) controlPoint:CGPointMake(28, 26)];
+            [folder addLineToPoint:CGPointMake(4, 26)];
+            [folder addQuadCurveToPoint:CGPointMake(2, 24) controlPoint:CGPointMake(2, 26)];
+            [folder closePath];
             [[UIColor blackColor] setFill];
-            UIBezierPath *ring = [UIBezierPath bezierPathWithArcCenter:CGPointMake(15, 16) radius:11 startAngle:-M_PI * 0.35 endAngle:M_PI * 1.45 clockwise:YES];
-            ring.lineWidth = 3.5;
-            ring.lineCapStyle = kCGLineCapRound;
-            [ring stroke];
-            UIBezierPath *arrow = [UIBezierPath bezierPath];
-            [arrow moveToPoint:CGPointMake(19.5, 1.5)];
-            [arrow addLineToPoint:CGPointMake(26, 5.5)];
-            [arrow addLineToPoint:CGPointMake(19.5, 10)];
-            [arrow closePath];
-            [arrow fill];
-            UIBezierPath *hands = [UIBezierPath bezierPath];
-            [hands moveToPoint:CGPointMake(15, 9)];
-            [hands addLineToPoint:CGPointMake(15, 16.5)];
-            [hands addLineToPoint:CGPointMake(20.5, 19.5)];
-            hands.lineWidth = 3;
-            hands.lineCapStyle = kCGLineCapRound;
-            hands.lineJoinStyle = kCGLineJoinRound;
-            [hands stroke];
+            [folder fill];
         });
     }];
 }
@@ -484,7 +478,7 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
             p.lineWidth = 2.5;
             p.lineCapStyle = kCGLineCapRound;
             p.lineJoinStyle = kCGLineJoinRound;
-            CGFloat a = 5, b = 12, c = 18, d = 25;   // outer and inner coordinates
+            CGFloat a = 6, b = 12, c = 18, d = 24;   // outer and inner coordinates
             if (enter) {
                 [p moveToPoint:CGPointMake(a, b)]; [p addLineToPoint:CGPointMake(a, a)]; [p addLineToPoint:CGPointMake(b, a)];
                 [p moveToPoint:CGPointMake(c, a)]; [p addLineToPoint:CGPointMake(d, a)]; [p addLineToPoint:CGPointMake(d, b)];
@@ -579,7 +573,7 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
 - (UIImage *)gearIconWhite
 {
     return [self cachedImage:@"gear-white" builder:^UIImage *{
-        return [self gearPathImageSize:28 color:[UIColor whiteColor]];
+        return [self gearPathImageSize:25 color:[UIColor whiteColor]];
     }];
 }
 
@@ -636,15 +630,15 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
 {
     return [self cachedImage:@"replay" builder:^UIImage *{
         return TBDrawImage(CGSizeMake(30, 30), ^(CGContextRef ctx) {
-            UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:CGPointMake(15, 15) radius:9 startAngle:-M_PI * 0.3 endAngle:M_PI * 1.5 clockwise:YES];
+            UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:CGPointMake(15, 15) radius:10 startAngle:-M_PI_2 endAngle:M_PI * 1.22 clockwise:YES];
             arc.lineWidth = 3;
             arc.lineCapStyle = kCGLineCapRound;
             [[UIColor whiteColor] setStroke];
             [arc stroke];
             UIBezierPath *head = [UIBezierPath bezierPath];
-            [head moveToPoint:CGPointMake(18, 1)];
-            [head addLineToPoint:CGPointMake(24, 6)];
-            [head addLineToPoint:CGPointMake(17, 9)];
+            [head moveToPoint:CGPointMake(14, 0)];
+            [head addLineToPoint:CGPointMake(21, 5)];
+            [head addLineToPoint:CGPointMake(14, 10)];
             [head closePath];
             [[UIColor whiteColor] setFill];
             [head fill];
@@ -750,15 +744,32 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
     }];
 }
 
+- (UIImage *)creatorHeartIcon
+{
+    return [self cachedImage:@"creator-heart" builder:^UIImage *{
+        return TBDrawImage(CGSizeMake(12, 12), ^(CGContextRef ctx) {
+            UIBezierPath *heart = [UIBezierPath bezierPath];
+            [heart moveToPoint:CGPointMake(6, 11)];
+            [heart addCurveToPoint:CGPointMake(6, 3) controlPoint1:CGPointMake(-5, 4) controlPoint2:CGPointMake(3, -2)];
+            [heart addCurveToPoint:CGPointMake(6, 11) controlPoint1:CGPointMake(9, -2) controlPoint2:CGPointMake(17, 4)];
+            [heart closePath];
+            [RGB(242, 36, 50) setFill];
+            [heart fill];
+        });
+    }];
+}
+
 - (UIImage *)disclosureChevronImage
 {
-    return [self cachedImage:@"chevron" builder:^UIImage *{
+    return [self cachedImage:self.dark ? @"chevron-dark" : @"chevron-light" builder:^UIImage *{
         return TBDrawImage(CGSizeMake(12, 20), ^(CGContextRef ctx) {
             UIBezierPath *p = [UIBezierPath bezierPath];
-            [p moveToPoint:CGPointMake(3, 4)];
+            BOOL classic = [UIDevice currentDevice].systemVersion.integerValue < 7;
+            CGFloat halfHeight = classic ? 5 : 6;
+            [p moveToPoint:CGPointMake(3, 10 - halfHeight)];
             [p addLineToPoint:CGPointMake(9, 10)];
-            [p addLineToPoint:CGPointMake(3, 16)];
-            p.lineWidth = 2.5;
+            [p addLineToPoint:CGPointMake(3, 10 + halfHeight)];
+            p.lineWidth = classic ? 3 : 2.5;
             p.lineCapStyle = kCGLineCapRound;
             p.lineJoinStyle = kCGLineJoinRound;
             [(self.dark ? RGB(225, 225, 230) : RGB(160, 160, 168)) setStroke];
@@ -871,7 +882,7 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
 {
     cell.accessoryView = nil;
     cell.accessoryType = enabled ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
-    if (enabled && self.dark && [UIDevice currentDevice].systemVersion.integerValue < 8) {
+    if (enabled && ([UIDevice currentDevice].systemVersion.integerValue < 7 || (self.dark && [UIDevice currentDevice].systemVersion.integerValue < 8))) {
         cell.accessoryView = [[UIImageView alloc] initWithImage:[self disclosureChevronImage]];
     }
 }

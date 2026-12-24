@@ -60,6 +60,8 @@ static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
         candidate.duration = info.lengthSeconds;
         candidate.audioRank = info.progressiveAudioRank;
         NSDictionary *track = [response[@"playAudioTrack"] isKindOfClass:[NSDictionary class]] ? response[@"playAudioTrack"] : nil;
+        candidate.languageCode = TBResolverString(track[@"languageCode"]);
+        candidate.audioTrackName = TBResolverString(track[@"displayName"]);
         candidate.audioTrackId = TBResolverString(track[@"id"]);
         info.progressiveCandidates = @[candidate];
     }
@@ -87,6 +89,7 @@ static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
         format.audioRank = TBResolverAudioRank(value[@"audioRank"], value[@"audioTrack"], value[@"isDefaultAudio"]);
         format.isDefaultAudio = format.audioRank >= TBAudioDefault;
         NSDictionary *track = [value[@"audioTrack"] isKindOfClass:[NSDictionary class]] ? value[@"audioTrack"] : nil;
+        format.languageCode = TBResolverString(track[@"languageCode"]);
         format.audioTrackId = TBResolverString(track[@"id"]);
         format.audioTrackName = TBResolverString(track[@"displayName"]);
         format.httpHeaders=[self mediaHeaders:value[@"httpHeaders"]];

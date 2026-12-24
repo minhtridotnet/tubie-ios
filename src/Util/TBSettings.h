@@ -89,6 +89,7 @@ typedef NS_ENUM(NSInteger, TBCommentGIFMode) { TBCommentGIFOff, TBCommentGIFStat
 // Search history (most recent first, 15 kept)
 + (NSArray *)recentSearches;
 + (void)addRecentSearch:(NSString *)query;
++ (void)removeRecentSearch:(NSString *)query;
 + (void)clearRecentSearches;
 
 @end

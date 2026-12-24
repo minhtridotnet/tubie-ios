@@ -52,6 +52,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 - (void)setBuffering:(BOOL)buffering;                // spinner in the middle
 - (void)showMessage:(NSString *)text retryTitle:(NSString *)retry;   // an error with a button; nil hides it
 @property (nonatomic, copy) dispatch_block_t retryHandler;
+- (void)showSponsorSegments:(NSArray *)segments;
 - (void)setProgress:(double)fraction duration:(NSTimeInterval)duration position:(NSTimeInterval)position;   // videos
 - (void)showControls:(BOOL)show animated:(BOOL)animated;
 - (void)showControlsBriefly;

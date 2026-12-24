@@ -230,6 +230,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL watchVisible;
 @property (nonatomic) NSUInteger relatedVisible;
 @property (nonatomic, strong) TBHTTPTask *relatedTask;
+@property (nonatomic, strong) UIActivityIndicatorView *relatedSpinner;
 @property (nonatomic, strong) TBHTTPTask *mixTask;
 @property (nonatomic, strong) TBHTTPTask *qualityProbeTask;
 @property (nonatomic) NSUInteger qualityProbeGeneration;
@@ -260,6 +261,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic, strong) TBWatchInfo *info;
 @property (nonatomic, strong) TBVotes *votes;
 @property (nonatomic, strong) NSArray *sponsorSegments;
+@property (nonatomic, copy) NSArray *sponsorCategories;
 @property (nonatomic, strong) NSArray *captionCues;
 @property (nonatomic, strong) TBCaptionTrack *captionTrack;
 @property (nonatomic, strong) TBHTTPTask *loadTask, *infoTask, *votesTask, *sponsorTask, *captionsTask, *captionsInfoTask, *ratingTask, *accountTask;
@@ -311,6 +313,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL minimizeDragging;
 @property (nonatomic) BOOL completingMinimizeDrag;
 @property (nonatomic, strong) UIImageView *minimizeBackdrop;
+@property (nonatomic, strong) UIView *minimizeBar;
 @property (nonatomic) CGRect minimizeStartFrame;
 @property (nonatomic) CGRect minimizeTargetFrame;
 @property (nonatomic) BOOL minimizeControlsVisible;
@@ -521,6 +524,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     [super willAnimateRotationToInterfaceOrientation:orientation duration:duration];
     [self cancelAutoplay];
+    if (self.minimizeDragging && !self.completingMinimizeDrag) [self resetMinimizeDrag];
     [self updateStatusBar];
     [self restoreVideoSurface];
     [self.view setNeedsLayout];
@@ -580,20 +584,21 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.frame = playerFrame;
     self.playerView.topInset = fills ? statusBar : 0;
     self.tableView.frame = CGRectMake(0, CGRectGetMaxY(playerFrame), leftWidth, MAX(0, b.size.height - CGRectGetMaxY(playerFrame)));
-    self.tableView.hidden = fills || self.commentsExpanded;
+    self.tableView.hidden = fills || (self.commentsExpanded && self.commentsContainer.userInteractionEnabled);
     if (self.commentsContainer) {
         self.commentsContainer.frame = self.tableView.frame;
         CGRect room = self.commentsContainer.bounds;
         self.commentsPanel.inlineNavigationView.frame = CGRectMake(0, 0, room.size.width, 40);
         self.commentsPanel.view.frame = CGRectMake(0, 40, room.size.width, MAX(0, room.size.height - 40));
         BOOL visible = self.commentsExpanded && !fills && self.watchVisible;
-        if (visible != !self.commentsContainer.hidden) {
+        if (self.commentsContainer.userInteractionEnabled && visible != !self.commentsContainer.hidden) {
             self.commentsContainer.hidden = !visible;
             if (visible) [self.commentsPanel showInlinePanel];
             else [self.commentsPanel hideInlinePanel];
         }
     }
     self.relatedTable.hidden = !split;
+    [self updateRelatedFooter];
     self.relatedTable.frame = CGRectMake(leftWidth, statusBar, MAX(0, b.size.width - leftWidth), MAX(0, b.size.height - statusBar));
     if (changed || (!fills && fabs(oldWidth - leftWidth) > 0.5)) [self reloadWatchTables];
     [self layoutOverlays];
@@ -614,8 +619,33 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.skipLabel.frame = CGRectMake(pf.size.width - safe.right - 12 - 190, pf.origin.y + self.playerView.topInset + 50, 190, 24);
 }
 
+- (void)animateCommentsVisible:(BOOL)visible
+{
+    UIView *panel = self.commentsContainer;
+    if (!panel) return;
+    self.commentsExpanded = visible;
+    if (visible) {
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+    }
+    self.tableView.hidden = NO;
+    panel.userInteractionEnabled = self.tableView.userInteractionEnabled = NO;
+    CGAffineTransform down = CGAffineTransformMakeTranslation(0, panel.bounds.size.height);
+    if (visible) panel.transform = down;
+    [UIView animateWithDuration:0.25 animations:^{
+        panel.transform = visible ? CGAffineTransformIdentity : down;
+    } completion:^(BOOL finished) {
+        if (panel != self.commentsContainer) return;
+        panel.transform = CGAffineTransformIdentity;
+        panel.userInteractionEnabled = self.tableView.userInteractionEnabled = YES;
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+    }];
+}
+
 - (void)detachCommentsPanel
 {
+    self.tableView.userInteractionEnabled = YES;
     if (!self.commentsPanel) return;
     [self.commentsPanel hideInlinePanel];
     [self.commentsPanel willMoveToParentViewController:nil];
@@ -647,7 +677,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)themeChanged { [self applyTheme]; }
 - (void)libraryChanged { [self reloadWatchTables]; }
-- (void)settingsChanged { if (![TBSettings autoplayNext]) [self cancelAutoplay]; [self.playerView reloadGestureSettings]; [self.view setNeedsLayout]; [self reloadWatchTables]; [self updateIdleTimer]; }
+- (void)settingsChanged { if (![self.sponsorCategories isEqualToArray:[TBSettings sponsorBlockCategories]]) [self loadSponsorSegments]; if (![TBSettings autoplayNext]) [self cancelAutoplay]; [self.playerView reloadGestureSettings]; [self.view setNeedsLayout]; [self reloadWatchTables]; [self updateIdleTimer]; }
 
 - (void)imageLoaded:(NSNotification *)note
 {
@@ -705,6 +735,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.info = nil;
     self.votes = nil;
     self.sponsorSegments = nil;
+    self.sponsorCategories = nil;
+    [self.playerView showSponsorSegments:nil];
+    [self.playerView setProgress:0 duration:video.lengthSeconds position:0];
     self.captionCues = nil;
     self.captionTrack = nil;
     self.captionsInfoFetched = NO;
@@ -745,6 +778,11 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         if (!s || ![s.video.videoId isEqualToString:videoId]) return;
         s.infoTask = nil;
         if (!info) return;
+        if (s.info != info && s.relatedTask) {
+            [s.relatedTask cancel];
+            s.relatedTask = nil;
+            [s updateRelatedFooter];
+        }
         s.info = info;
         s.relatedVisible = s.playbackSession.relatedVisible;
         if (info.title.length && !s.video.title.length) { s.video.title = info.title; s.playerView.title = info.title; }
@@ -777,12 +815,27 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             if (rating) { s.rating = rating; [s reloadWatchTables]; }
         }];
     }
+    [self loadSponsorSegments];
+}
+
+- (void)loadSponsorSegments
+{
     [self.sponsorTask cancel];
+    self.sponsorTask = nil;
+    self.sponsorCategories = [TBSettings sponsorBlockCategories];
+    self.sponsorSegments = nil;
+    [self.playerView showSponsorSegments:nil];
+    NSString *videoId = self.video.videoId;
+    if (!videoId.length || !self.sponsorCategories.count) return;
+    NSArray *categories = self.sponsorCategories;
+    __weak TBWatchViewController *weakSelf = self;
     self.sponsorTask = [TBSponsorBlock segmentsForVideo:videoId completion:^(NSArray *segments, NSError *error) {
         TBWatchViewController *s = weakSelf;
         if (!s || ![s.video.videoId isEqualToString:videoId]) return;
+        if (s.sponsorCategories != categories) return;
         s.sponsorTask = nil;
         s.sponsorSegments = segments;
+        [s.playerView showSponsorSegments:segments];
         if (error) TBPlaybackLog(@"SponsorBlock: %@", error.localizedDescription);
         else TBPlaybackLog(@"SponsorBlock: %lu segments for %@", (unsigned long)segments.count, videoId);
     }];
@@ -809,6 +862,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     if (!channel.avatarURL.length && sameVideoChannel) channel.avatarURL = self.video.channelAvatarURL;
     self.info.channel = channel;
+    self.commentsPanel.creator = channel;
     self.video.channelId = channelId;
     self.video.channelName = channel.title ?: @"";
     self.video.channelAvatarURL = channel.avatarURL;
@@ -826,6 +880,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         if (details.title.length) s.video.channelName = details.title;
         if (details.avatarURL.length) s.video.channelAvatarURL = details.avatarURL;
         s.info.channel = details;
+        s.commentsPanel.creator = details;
         s.playerView.subtitle = s.video.channelName;
         [[TBLibrary shared] updateDetailsOf:s.video];
         [s reloadWatchTables];
@@ -975,7 +1030,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.itemReady = NO;
     self.playerView.minimizeButtonHidden = NO;
     self.holdingFast = NO;
-    self.verifiedLegacyRate = 0;
+    if (!self.playbackSession.rebuiltForRestart) self.verifiedLegacyRate = 0;
     [self resetRateProbe];
     [self updateSpeedTitle];
     // iOS 7 and newer: time stretching for a faster or slower video (TimeDomain on older 32-bit CPUs for instant rate
@@ -1051,6 +1106,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 // rate back to 1x, which made a chosen speed silently fall back to normal after a pause, a stall or the background.
 - (void)resumePlayback
 {
+    if (!self.wantsToPlay || self.loopingSeek) return;
     float rate = self.itemReady ? [self effectiveRate] : 1.0f;
     if (fabsf(rate - 1.0f) > 0.01f || fabsf(self.player.rate - 1.0f) > 0.01f) self.player.rate = rate;
     else [self.player play];
@@ -1247,6 +1303,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (&AVPlayerItemPlaybackStalledNotification != NULL) [nc removeObserver:self name:AVPlayerItemPlaybackStalledNotification object:self.item];
 #pragma clang diagnostic pop
     self.item = nil;
+    if (self.loopingSeek) [self.playbackSession resetRestart];
+    self.loopingSeek = NO;
 }
 
 - (void)teardownPlayback
@@ -1254,6 +1312,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self cancelAutoplay];
     [self detachCommentsPanel];
     [self.relatedTask cancel]; self.relatedTask = nil;
+    [self updateRelatedFooter];
     [self.mixTask cancel]; self.mixTask = nil; self.mixGeneration++;
     [self.qualityProbeTask cancel]; self.qualityProbeTask = nil; self.qualityProbeGeneration++;
     if (!self.handedOffPlayback) [self.playQueue cancelLoad];
@@ -1296,7 +1355,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         return;
     }
     if (object != self.item) return;
-    if (self.ended) return;
+    if (self.ended || self.playerView.retryHandler) return;
     if (context == TBStatusContext) {
         if (self.item.status == AVPlayerItemStatusFailed) {
             TBPlaybackLog(@"Item failed: %@", self.item.error);
@@ -1319,7 +1378,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             [self updateNowPlaying];
         }
     } else if (context == TBBufferEmptyContext) {
-        if (self.item.playbackBufferEmpty && self.wantsToPlay) [self.playerView setBuffering:YES];
+        if (self.item.playbackBufferEmpty && self.wantsToPlay && !self.playbackSession.restartStarted) [self.playerView setBuffering:YES];
     } else if (context == TBKeepUpContext) {
         if (self.item.playbackLikelyToKeepUp) {
             [self.playerView setBuffering:NO];
@@ -1335,12 +1394,61 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         return;
     }
     if (note.object != self.item) return;
+    double duration = CMTimeGetSeconds(self.item.duration);
+    double position = CMTimeGetSeconds(self.player.currentTime);
+    if (!self.source.isLive && isfinite(duration) && isfinite(position) && position < duration - 1 &&
+        self.player.rate > 0) return;
     [self finishPlayback];
+}
+
+- (void)restartPlayback
+{
+    TBPlaybackSession *session = self.playbackSession;
+    session.player = self.player;
+    session.wantsToPlay = self.wantsToPlay;
+    self.ended = NO;
+    self.loopingSeek = YES;
+    self.pendingSeek = -1;
+    self.lastSkippedEnd = -1;
+    self.lastPosition = -1;
+    self.lastProgressTime = [NSDate timeIntervalSinceReferenceDate];
+    self.holdingFast = NO;
+    self.skipLabel.hidden = YES;
+    self.captionLabel.hidden = YES;
+    [self resetRateProbe];
+    self.playerView.replay = NO;
+    [self.playerView setBuffering:NO];
+    double duration = CMTimeGetSeconds(self.item.duration);
+    [self.playerView setProgress:0 duration:isfinite(duration) && duration > 0 ? duration : self.video.lengthSeconds position:0];
+    __weak TBWatchViewController *weakSelf = self;
+    [session restartWithCompletion:^(BOOL finished) {
+        TBWatchViewController *watch = weakSelf;
+        if (!watch || watch.playbackSession != session) return;
+        watch.loopingSeek = NO;
+        if (!finished) [watch recoverRestart];
+        else if (watch.wantsToPlay && (!watch.inBackground || [TBSettings backgroundAudio])) [watch resumePlayback];
+    }];
+}
+
+- (void)recoverRestart
+{
+    TBPlaybackSession *session = self.playbackSession;
+    BOOL failed = session.rebuiltForRestart;
+    [session resetRestart];
+    self.loopingSeek = NO;
+    if (failed) {
+        [self failWithError:TBMakeError(TBErrorNetwork, L(@"Playback failed."))];
+        return;
+    }
+    session.rebuiltForRestart = YES;
+    session.restartStarted = [NSDate timeIntervalSinceReferenceDate];
+    self.pendingSeek = 0;
+    [self playSource];
 }
 
 - (void)finishPlayback
 {
-    if (!self.item || self.ended || self.loopingSeek) return;
+    if (!self.item || self.ended || self.loopingSeek || self.playerView.retryHandler) return;
     if (self.source.isLive) {
         // The recording has the same video ID but needs a new player response and media URLs.
         TBPlaybackLog(@"Live stream ended, resolving its recording");
@@ -1357,25 +1465,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         [self startPlayback];
         return;
     }
+    if (self.playbackSession.restartStarted) return;
     if (self.loopVideo) {
-        self.loopingSeek = YES;
-        self.lastSkippedEnd = -1;
-        self.lastPosition = -1;
-        self.lastProgressTime = [NSDate timeIntervalSinceReferenceDate];
-        self.holdingFast = NO;
-        [self resetRateProbe];
-        [TBSettings setResumePosition:0 forVideo:self.video.videoId];
-        [[TBLibrary shared] updatePosition:0 forVideo:self.video.videoId];
-        AVPlayerItem *loopItem = self.item;
-        __weak TBWatchViewController *weakSelf = self;
-        [self.player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
-            TBMain(^{
-                TBWatchViewController *s = weakSelf;
-                if (!s || s.item != loopItem) return;
-                s.loopingSeek = NO;
-                if (s.wantsToPlay) [s resumePlayback];
-            });
-        }];
+        [self restartPlayback];
         return;
     }
     self.ended = YES;
@@ -1525,6 +1617,29 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self autoplayTick:self.autoplayTimer];
 }
 
+- (void)updateRelatedFooter
+{
+    if (!self.tableView || !self.relatedTable) return;
+    UITableView *active = self.splitLayout ? self.relatedTable : self.tableView;
+    if (self.relatedTask && !self.relatedSpinner) {
+        self.relatedSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:[[TBTheme shared] spinnerStyle]];
+        self.relatedSpinner.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    }
+    for (UITableView *table in @[self.tableView, self.relatedTable]) {
+        BOOL show = table == active && self.relatedTask != nil;
+        if (show == (table.tableFooterView.bounds.size.height > 0)) continue;
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, table.bounds.size.width, show ? 44 : 0)];
+        if (show) {
+            self.relatedSpinner.activityIndicatorViewStyle = [[TBTheme shared] spinnerStyle];
+            self.relatedSpinner.center = CGPointMake(table.bounds.size.width / 2, 22);
+            [footer addSubview:self.relatedSpinner];
+            [self.relatedSpinner startAnimating];
+        }
+        table.tableFooterView = footer;
+    }
+    if (!self.relatedTask) [self.relatedSpinner stopAnimating];
+}
+
 - (void)loadMoreRelated
 {
     if (self.relatedTask || !self.info || [NSDate timeIntervalSinceReferenceDate] < self.relatedRetryAfter) return;
@@ -1542,6 +1657,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         TBWatchViewController *s = weakSelf;
         if (!s || s.info != info) return;
         s.relatedTask = nil;
+        [s updateRelatedFooter];
         if (error) { s.relatedRetryAfter = [NSDate timeIntervalSinceReferenceDate] + 3; TBPlaybackLog(@"Up next continuation: %@", error.localizedDescription); return; }
         NSMutableArray *all = [info.related mutableCopy] ?: [NSMutableArray array];
         NSMutableSet *known = [NSMutableSet set];
@@ -1560,6 +1676,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         s.relatedVisible = MIN(all.count, s.relatedVisible + 10);
         [s reloadWatchTables];
     }];
+    [self updateRelatedFooter];
 }
 
 - (void)attachPlaylist:(TBPlaylist *)playlist
@@ -1601,12 +1718,13 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     if (note.object != self.item || self.ended) return;
     TBPlaybackLog(@"Playback stalled");
-    if (self.wantsToPlay) [self.playerView setBuffering:YES];
+    if (self.wantsToPlay && !self.playbackSession.restartStarted) [self.playerView setBuffering:YES];
 }
 
 - (void)handlePlaybackFailure:(NSError *)error
 {
     if (self.ended || self.loadTask || self.playerView.retryHandler) return;
+    if (self.playbackSession.restartStarted) { [self recoverRestart]; return; }
     NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
     TBPlaybackLog(@"Playback failed: %@ %ld (underlying %@ %ld), proxy %@", error.domain, (long)error.code,
           underlying.domain, (long)underlying.code, [[TBMediaProxy shared] statsDescription]);
@@ -1683,6 +1801,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)failWithError:(NSError *)error
 {
+    [self.playbackSession resetRestart];
+    self.loopingSeek = NO;
     self.playerView.minimizeButtonHidden = YES;
     self.wantsToPlay = NO;
     [self.player pause];
@@ -1712,7 +1832,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)rememberPosition
 {
-    if (self.ended || self.source.isLive || !self.item || !self.itemReady) return;
+    if (self.ended || self.playbackSession.restartStarted || self.source.isLive || !self.item || !self.itemReady) return;
     double position = CMTimeGetSeconds(self.player.currentTime);
     if (position > 0 && !isnan(position)) {
         [TBSettings setResumePosition:position forVideo:self.video.videoId];
@@ -1730,6 +1850,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     double duration = self.item ? CMTimeGetSeconds(self.item.duration) : self.video.lengthSeconds;
     if (isfinite(duration) && duration > 0) seconds = MIN(seconds, duration);
     [self resetRateProbe];
+    [self.playbackSession resetRestart];
+    self.loopingSeek = NO;
     if (!self.item) { self.pendingSeek = seconds; return; }
     if (self.ended && !self.source.isLive) {
         self.ended = NO;
@@ -1961,6 +2083,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.loadTask = nil;
     self.infoTask = nil;
     [[TBMiniPlayer shared] showSession:session];
+    [self.minimizeBar removeFromSuperview];
+    self.minimizeBar = nil;
     self.player = nil;
     self.source = nil;
     self.handedOffPlayback = YES;
@@ -1976,7 +2100,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (BOOL)canMinimize
 {
-    return self.playbackSession && !self.loopingSeek && !self.audioSwitchPending && !self.playerView.retryHandler &&
+    return self.playbackSession && !self.playbackSession.restartStarted && !self.loopingSeek && !self.audioSwitchPending && !self.playerView.retryHandler &&
         (self.loadTask || (self.item && self.item.status != AVPlayerItemStatusFailed && self.source));
 }
 
@@ -1988,20 +2112,31 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.minimizeControlsVisible = self.playerView.controlsVisible;
     [self.playerView showControls:NO animated:YES];
     UIView *under = self.presentingViewController.view;
-    CGSize size = self.view.bounds.size;
-    if (under && size.width > 0 && size.height > 0 && under.bounds.size.width > 0 && under.bounds.size.height > 0) {
-        UIGraphicsBeginImageContextWithOptions(size, YES, 1);
+    if (under.bounds.size.width > 0 && under.bounds.size.height > 0) {
+        UIGraphicsBeginImageContextWithOptions(under.bounds.size, YES, [UIScreen mainScreen].scale);
         CGContextRef context = UIGraphicsGetCurrentContext();
         if (context) {
-            CGContextScaleCTM(context, size.width / under.bounds.size.width, size.height / under.bounds.size.height);
             [under.layer renderInContext:context];
             self.minimizeBackdrop = [[UIImageView alloc] initWithImage:UIGraphicsGetImageFromCurrentImageContext()];
         }
         UIGraphicsEndImageContext();
-        self.minimizeBackdrop.frame = self.view.bounds;
-        self.minimizeBackdrop.userInteractionEnabled = NO;
+        self.minimizeBackdrop.contentMode = UIViewContentModeScaleAspectFill;
+        self.minimizeBackdrop.clipsToBounds = YES;
+        CGRect rect = [under convertRect:under.bounds toView:under.window];
+        if (under.window && under.window != self.view.window) rect = [under.window convertRect:rect toWindow:self.view.window];
+        CGRect target = under.window ? [self.view convertRect:rect fromView:self.view.window] : self.view.bounds;
+        self.minimizeBackdrop.center = CGPointMake(CGRectGetMidX(target), CGRectGetMidY(target));
+        self.minimizeBackdrop.bounds = under.bounds;
+        if (under.window) {
+            CGPoint origin = [under convertPoint:CGPointZero toView:self.view];
+            CGPoint edge = [under convertPoint:CGPointMake(1, 0) toView:self.view];
+            self.minimizeBackdrop.transform = CGAffineTransformMakeRotation(atan2(edge.y - origin.y, edge.x - origin.x));
+        }
         if (self.minimizeBackdrop) [self.view insertSubview:self.minimizeBackdrop atIndex:0];
     }
+    self.minimizeBar = [[TBMiniPlayer shared] barPreviewInView:self.view title:self.video.title playing:self.wantsToPlay replay:self.ended];
+    self.minimizeBar.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height - CGRectGetMinY(self.minimizeBar.frame));
+    [self.view insertSubview:self.minimizeBar belowSubview:self.playerView];
     self.captionLabel.alpha = 0;
     self.skipLabel.alpha = 0;
 }
@@ -2011,6 +2146,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     CGFloat range = MAX(100, self.view.bounds.size.height * 0.45f);
     CGFloat progress = MAX(0, MIN(1, distance / range));
     CGRect start = self.minimizeStartFrame, end = self.minimizeTargetFrame;
+    self.minimizeBar.transform = CGAffineTransformMakeTranslation(0, (self.view.bounds.size.height - end.origin.y) * (1 - progress));
     self.playerView.frame = CGRectMake(start.origin.x + (end.origin.x - start.origin.x) * progress,
         start.origin.y + (end.origin.y - start.origin.y) * progress,
         start.size.width + (end.size.width - start.size.width) * progress,
@@ -2030,6 +2166,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.completingMinimizeDrag = NO;
     [UIView animateWithDuration:0.2 animations:^{
         self.playerView.frame = self.minimizeStartFrame;
+        self.minimizeBar.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height - self.minimizeTargetFrame.origin.y);
         [self.playerView layoutIfNeeded];
         self.tableView.transform = CGAffineTransformIdentity;
         self.relatedTable.transform = CGAffineTransformIdentity;
@@ -2040,6 +2177,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         self.captionLabel.alpha = 1;
         self.skipLabel.alpha = 1;
     } completion:^(BOOL finished) {
+        [self.minimizeBar removeFromSuperview];
+        self.minimizeBar = nil;
         [self.minimizeBackdrop removeFromSuperview];
         self.minimizeBackdrop = nil;
         self.minimizeDragging = NO;
@@ -2165,7 +2304,17 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)tick
 {
     if (!self.inBackground) [self rotateFullscreenIfNeeded];
-    if (!self.item) return;
+    if (!self.item || self.playerView.retryHandler) return;
+    if (self.playbackSession.restartStarted) {
+        if (self.inBackground && ![TBSettings backgroundAudio]) return;
+        self.playbackSession.wantsToPlay = self.wantsToPlay;
+        if ([self.playbackSession restartTimedOutAt:[NSDate timeIntervalSinceReferenceDate]]) {
+            [self recoverRestart];
+            return;
+        }
+        if (self.playbackSession.restartStarted) return;
+        [self.playerView setBuffering:NO];
+    }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability"
     if (self.playbackStarted > 0 && [self.playerView.playerLayer respondsToSelector:@selector(isReadyForDisplay)] && self.playerView.playerLayer.readyForDisplay) {
@@ -2348,8 +2497,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             self.speedMP4 = wantMP4;
             [self playSource];
         } else {
-            [self.player seekToTime:kCMTimeZero];
-            [self resumePlayback];
+            [self restartPlayback];
             if ([self rateNeedsMP4:self.playbackRate] && !self.speedMP4) [self fetchProgressiveForSpeed];
         }
         self.playerView.playing = YES;
@@ -2359,8 +2507,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     if (self.wantsToPlay) {
         self.wantsToPlay = NO;
+        self.player.rate = 0;
         [self resetRateProbe];
-        [self.player pause];
+        [self.playerView setBuffering:NO];
         self.pausedAt = [NSDate timeIntervalSinceReferenceDate];
         self.playerView.playing = NO;
         self.playerView.controlsLocked = YES;
@@ -2414,7 +2563,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         [actions addObject:@"loop"];
         [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@: %@", L(@"Loop"), self.loopVideo ? L(@"On") : L(@"Off")]];
     }
-    if ([self.source availableAudioChoices].count || self.source.audioChoice) {
+    if ([self.source audioChoicesForLanguage:[TBSettings contentLanguage]].count || self.source.audioChoice) {
         [actions addObject:@"audio"];
         [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@: %@", L(@"Audio track"), [self audioChoiceTitle:self.source.audioChoice]]];
     }
@@ -2429,17 +2578,17 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if ([choice isKindOfClass:[TBAudioRendition class]]) return [(TBAudioRendition *)choice name] ?: L(@"Audio track");
     if ([choice isKindOfClass:[TBProgressiveFormat class]]) {
         TBProgressiveFormat *format = choice;
-        return format.audioTrackName.length ? format.audioTrackName : format.audioTrackId;
+        return format.audioTrackName.length ? format.audioTrackName : (format.audioTrackId ?: format.languageCode);
     }
-    return L(@"Auto");
+    return L(@"Original");
 }
 
 - (void)showAudioSheetFrom:(UIView *)anchor
 {
     if (self.audioSwitchPending) return;
-    self.audioChoices = [self.source availableAudioChoices];
+    self.audioChoices = [self.source audioChoicesForLanguage:[TBSettings contentLanguage]];
     UIActionSheet *sheet = [[RetroActionSheet alloc] initWithTitle:L(@"Audio track") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
-    [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", L(@"Auto"), self.source.audioChoice ? @"" : @" \u2713"]];
+    [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", L(@"Original"), self.source.audioChoice ? @"" : @" \u2713"]];
     for (id choice in self.audioChoices)
         [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", [self audioChoiceTitle:choice], choice == self.source.audioChoice ? @" \u2713" : @""]];
     [self showSheet:sheet kind:8 anchor:anchor];
@@ -3015,6 +3164,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                 if (!self.commentsPanel) {
                     TBCommentsViewController *comments = [[TBCommentsViewController alloc] initWithToken:self.info.commentsToken title:L(@"Comments")];
                     comments.inlinePanel = YES;
+                    comments.creator = self.info.channel;
                     comments.videoId = self.video.videoId;
                     NSString *videoId = self.video.videoId;
                     __weak TBWatchViewController *weakSelf = self;
@@ -3028,9 +3178,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                     comments.closeInlinePanel = ^{
                         TBWatchViewController *s = weakSelf;
                         if (!s) return;
-                        s.commentsExpanded = NO;
-                        [s.view setNeedsLayout];
-                        [s.view layoutIfNeeded];
+                        [s animateCommentsVisible:NO];
                     };
                     self.commentsPanel = comments;
                     self.commentsContainer = [[UIView alloc] initWithFrame:self.tableView.frame];
@@ -3043,8 +3191,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                     [comments didMoveToParentViewController:self];
                 }
             }
-            [self.view setNeedsLayout];
-            [self.view layoutIfNeeded];
+            [self animateCommentsVisible:self.commentsExpanded];
             break;
         }
         case TBWatchSectionQueue:

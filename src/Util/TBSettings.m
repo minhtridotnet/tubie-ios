@@ -18,7 +18,7 @@ NSString * const TBQualityAuto = @"auto";
         for (NSString *code in bundle.localizations) {
             NSString *directory = [bundle.resourcePath stringByAppendingPathComponent:[code stringByAppendingPathExtension:@"lproj"]];
             NSString *path = [directory stringByAppendingPathComponent:@"Localizable.strings"];
-            if (path && [[NSFileManager defaultManager] fileExistsAtPath:path]) [available addObject:code];
+            if (path && ![available containsObject:code] && [[NSFileManager defaultManager] fileExistsAtPath:path]) [available addObject:code];
         }
         [available sortUsingSelector:@selector(compare:)];
         if ([available containsObject:@"en"]) {
@@ -259,6 +259,13 @@ NSString * const TBQualityAuto = @"auto";
     }
     [list insertObject:q atIndex:0];
     while (list.count > 15) [list removeLastObject];
+    [DEF setObject:list forKey:@"recentSearches"];
+}
+
++ (void)removeRecentSearch:(NSString *)query
+{
+    NSMutableArray *list = [[self recentSearches] mutableCopy];
+    [list removeObject:query];
     [DEF setObject:list forKey:@"recentSearches"];
 }
 

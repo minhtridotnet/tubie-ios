@@ -57,8 +57,15 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant)
 
 - (NSArray *)availableVariants
 {
-    if (![self.audioChoice isKindOfClass:[TBAudioRendition class]]) return self.variants;
     TBAudioRendition *choice = self.audioChoice;
+    if (![choice isKindOfClass:[TBAudioRendition class]]) {
+        TBVariant *first = self.variants.firstObject;
+        if (first.audioRank < TBAudioOriginal) return self.variants;
+        NSMutableArray *original = [NSMutableArray array];
+        for (TBVariant *variant in self.variants)
+            if (variant.audioRank == TBAudioOriginal) [original addObject:variant];
+        return original;
+    }
     for (TBAudioRendition *audio in self.audioRenditions) {
         if ([audio.groupId isEqualToString:choice.groupId] && audio.compatibleVariants.count) return audio.compatibleVariants;
     }
@@ -99,11 +106,66 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant)
         if ([candidate.url isEqualToString:self.progressiveURL] && candidate.audioTrackId.length) [known addObject:candidate.audioTrackId];
     }
     for (TBProgressiveFormat *candidate in self.info.progressiveCandidates) {
-        if (!candidate.audioTrackId.length || !candidate.url.length || [known containsObject:candidate.audioTrackId]) continue;
-        [known addObject:candidate.audioTrackId];
+        NSString *identity = candidate.audioTrackId.length ? candidate.audioTrackId : candidate.languageCode;
+        if (!identity.length || !candidate.url.length || [known containsObject:identity]) continue;
+        [known addObject:identity];
         [choices addObject:candidate];
     }
     return choices;
+}
+
+static NSString *TBAudioLanguage(id track)
+{
+    NSString *code = nil, *name = nil;
+    if ([track isKindOfClass:[TBAudioRendition class]]) {
+        TBAudioRendition *audio = track;
+        code = audio.languageCode.length ? audio.languageCode : audio.dash.audioTrackId;
+        name = audio.name;
+    } else {
+        TBProgressiveFormat *audio = track;
+        code = audio.languageCode.length ? audio.languageCode : audio.audioTrackId;
+        name = audio.audioTrackName;
+    }
+    NSString *base = [[code.lowercaseString componentsSeparatedByCharactersInSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"-_."]] firstObject];
+    if ((base.length == 2 || base.length == 3) && [base rangeOfCharacterFromSet:[[NSCharacterSet letterCharacterSet] invertedSet]].location == NSNotFound) return base;
+    NSString *label = [[name componentsSeparatedByString:@"("] firstObject];
+    label = [label stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].lowercaseString;
+
+    if ([label hasPrefix:@"english"] || [label hasPrefix:@"angličtina"] || [label hasPrefix:@"tiếng anh"]) return @"en";
+    if ([label hasPrefix:@"czech"] || [label hasPrefix:@"čeština"]) return @"cs";
+    if ([label hasPrefix:@"vietnamese"] || [label hasPrefix:@"tiếng việt"]) return @"vi";
+    return label;
+}
+
+- (NSArray *)audioChoicesForLanguage:(NSString *)language
+{
+    NSMutableSet *seen = [NSMutableSet set];
+    NSString *group = [(TBVariant *)self.variants.firstObject audioGroup];
+    for (TBAudioRendition *audio in self.audioRenditions) {
+        if (![audio.groupId isEqualToString:group] && audio.audioRank != TBAudioOriginal) continue;
+        NSString *key = TBAudioLanguage(audio);
+        if (key.length) [seen addObject:key];
+    }
+    if (!self.variants.count) {
+        for (TBProgressiveFormat *audio in self.info.progressiveCandidates) {
+            if (![audio.url isEqualToString:self.progressiveURL] && audio.audioRank != TBAudioOriginal) continue;
+            NSString *key = TBAudioLanguage(audio);
+            if (key.length) [seen addObject:key];
+        }
+    }
+    NSMutableArray *english = [NSMutableArray array], *local = [NSMutableArray array], *rest = [NSMutableArray array];
+    for (id track in [self availableAudioChoices]) {
+        NSString *key = TBAudioLanguage(track);
+        if (key.length && [seen containsObject:key]) continue;
+        if (key.length) [seen addObject:key];
+        if ([key isEqualToString:@"en"]) [english addObject:track];
+        else if ([key isEqualToString:language]) [local addObject:track];
+        else [rest addObject:track];
+    }
+    [english addObjectsFromArray:local];
+    [english addObjectsFromArray:rest];
+    return english;
 }
 
 - (BOOL)hasHLS

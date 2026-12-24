@@ -164,7 +164,8 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
 {
     NSDictionary *names = @{@"en": @"English", @"cs": @"Čeština", @"vi": @"Tiếng Việt"};
     NSMutableArray *result = [NSMutableArray array];
-    for (NSString *code in [TBSettings supportedLanguages]) {
+    NSArray *supported = [TBSettings supportedLanguages];
+    for (NSString *code in supported) {
         NSLocale *locale = [[NSLocale alloc] initWithLocaleIdentifier:code];
         NSString *name = names[code] ?: [locale displayNameForKey:NSLocaleIdentifier value:code] ?: code;
         [result addObject:@[code, name]];
@@ -589,9 +590,11 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         }
         else [self pushChoiceWithTitle:L(@"Region") keys:keys titles:titles selected:[TBSettings contentRegion] completion:^(NSString *key) { [TBSettings setContentRegion:key]; }];
     } else if (sec == TBSectionPrivacy && row == 2) {
-        [[TBLibrary shared] clearHistory];
-        [TBSettings clearRecentSearches];
-        [TBUtils alertWithTitle:L(@"Cleared") message:L(@"The watch history and the recent searches are gone.")];
+        [TBUtils confirmHistoryDeletion:L(@"Clear history and searches") message:L(@"On this device") completion:^{
+            [[TBLibrary shared] clearHistory];
+            [TBSettings clearRecentSearches];
+            [TBUtils alertWithTitle:L(@"Cleared") message:L(@"The watch history and the recent searches are gone.")];
+        }];
     } else if (sec == TBSectionAdvanced && row == 1) {
         __weak TBSettingsViewController *weakSelf = self;
         [[TBImageLoader shared] clearMemory];

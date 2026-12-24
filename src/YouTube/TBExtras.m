@@ -53,7 +53,7 @@
             s.start = TBDbl(range[0]);
             s.end = TBDbl(range[1]);
             s.category = TBStr(d[@"category"]);
-            if (s.end > s.start + 0.5) [segments addObject:s];
+            if (s.category.length && [categories containsObject:s.category] && s.end > s.start + 0.5) [segments addObject:s];
         }
         [segments sortUsingComparator:^NSComparisonResult(TBSponsorSegment *a, TBSponsorSegment *b) {
             return a.start < b.start ? NSOrderedAscending : (a.start > b.start ? NSOrderedDescending : NSOrderedSame);

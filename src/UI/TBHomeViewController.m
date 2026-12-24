@@ -23,6 +23,7 @@ static const NSUInteger TBHomeShelfLimit = 8;
     self = [super initWithStyle:TBGridStyleVideos loader:nil];
     if (self) {
         self.title = L(@"Home");
+        self.refreshableShelves = YES;
         self.emptyText = L(@"Nothing could be loaded. Pull down to try again.");
         _tasks = [NSMutableArray array];
         _fullShelves = [NSMutableDictionary dictionary];
@@ -153,7 +154,7 @@ static const NSUInteger TBHomeShelfLimit = 8;
         }];
         if (t) [self.tasks addObject:t];
     }
-    TBHTTPTask *feed = [[TBLibrary shared] feedForce:NO completion:^(NSArray *videos, NSError *error) { finish(); }];
+    TBHTTPTask *feed = [[TBLibrary shared] feedForce:self.loadedAt != nil completion:^(NSArray *videos, NSError *error) { finish(); }];
     if (feed) [self.tasks addObject:feed];
 }
 

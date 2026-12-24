@@ -35,6 +35,7 @@
 + (NSString *)appVersion;                                   // release version and short source revision
 + (NSString *)cachesPath;
 + (NSString *)documentsPath;
++ (void)confirmHistoryDeletion:(NSString *)title message:(NSString *)message completion:(dispatch_block_t)completion;
 + (void)alertWithTitle:(NSString *)title message:(NSString *)message;
 
 // Colors

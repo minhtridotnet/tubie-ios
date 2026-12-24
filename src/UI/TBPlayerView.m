@@ -1,5 +1,8 @@
 #import "TBPlayerView.h"
 #import "TBTheme.h"
+#import "TBExtras.h"
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
 #import "TBUtils.h"
 #import "TBCommon.h"
 #import "TBSettings.h"
@@ -33,6 +36,10 @@ static void *TBVolumeContext = &TBVolumeContext;
 @property (nonatomic, strong) UIButton *liveButton;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UISlider *slider;
+@property (nonatomic, strong) UIView *sponsorTrack;
+@property (nonatomic, strong) NSArray *sponsorSegments;
+@property (nonatomic) NSTimeInterval markerDuration;
+@property (nonatomic) CGFloat markerWidth;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UIButton *chatButton;
 @property (nonatomic, strong) UIButton *fullscreenButton;
@@ -135,8 +142,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         _settingsButton.accessibilityLabel = L(@"Playback settings");
         [_settingsButton setImage:[t gearIconWhite] forState:UIControlStateNormal];
         _settingsButton.hidden = YES;
-        _settingsButton.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
-        _settingsButton.layer.cornerRadius = 20;
+        _settingsButton.backgroundColor = [UIColor clearColor];
         [_settingsButton addTarget:self action:@selector(settingsTapped) forControlEvents:UIControlEventTouchUpInside];
         [_controls addSubview:_settingsButton];
 
@@ -164,10 +170,15 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         _slider.minimumValue = 0;
         _slider.maximumValue = 1;
         _slider.continuous = YES;
+        _sponsorTrack = [[UIView alloc] initWithFrame:CGRectZero];
+        _sponsorTrack.userInteractionEnabled = NO;
+        _sponsorTrack.clipsToBounds = YES;
+
         [_slider addTarget:self action:@selector(sliderTouchDown) forControlEvents:UIControlEventTouchDown];
         [_slider addTarget:self action:@selector(sliderChanged) forControlEvents:UIControlEventValueChanged];
         [_slider addTarget:self action:@selector(sliderTouchUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
         [_controls addSubview:_slider];
+        [_controls addSubview:_sponsorTrack];
         _timeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _timeLabel.backgroundColor = [UIColor clearColor];
         _timeLabel.textColor = [UIColor whiteColor];
@@ -276,6 +287,10 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         _hold.enabled = NO;
         [self addGestureRecognizer:_hold];
 
+        for (UIGestureRecognizer *gesture in self.gestureRecognizers) {
+            gesture.delaysTouchesBegan = NO;
+            gesture.delaysTouchesEnded = NO;
+        }
         _controlsVisible = YES;
         _isLive = YES;
         [self updateModeViews];
@@ -411,6 +426,8 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     if (self.isLive) [self endHold];
     self.liveButton.hidden = !self.isLive;
     self.slider.hidden = self.isLive;
+    self.chapterLabel.hidden = self.isLive || !self.chapterTitles.count;
+    self.sponsorTrack.hidden = self.isLive;
     self.timeLabel.hidden = self.isLive;
     self.backButton.hidden = self.isLive;
     self.forwardButton.hidden = self.isLive;
@@ -442,9 +459,11 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
 
 - (void)setProgress:(double)fraction duration:(NSTimeInterval)duration position:(NSTimeInterval)position
 {
+    if (self.duration != duration) [self setNeedsLayout];
     self.duration = duration;
     if (!self.scrubbing) {
         self.slider.value = (float)MAX(0, MIN(1, fraction));
+        [self updateSponsorThumbMask];
         self.position = position;
         [self updateTimeLabels];
         [self updateChapterLabelForFraction:fraction];
@@ -456,7 +475,11 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     NSString *elapsed = [TBUtils formatDuration:self.position];
     NSString *total = [TBUtils formatDuration:self.duration];
     self.timeLabel.textAlignment = [self usesCenteredControls] ? UITextAlignmentLeft : UITextAlignmentRight;
-    self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", elapsed, total];
+    NSString *time = [NSString stringWithFormat:@"%@ / %@", elapsed, total];
+    if (![self.timeLabel.text isEqualToString:time]) {
+        self.timeLabel.text = time;
+        [self setNeedsLayout];
+    }
 }
 
 #pragma mark - Controls visibility
@@ -466,6 +489,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     [self.hideTimer invalidate];
     self.hideTimer = nil;
     self.controlsVisible = show;
+    self.controls.userInteractionEnabled = show;
     void (^change)(void) = ^{ self.controls.alpha = show ? 1.0 : 0.0; };
     if (animated) [UIView animateWithDuration:0.25 animations:change];
     else change();
@@ -495,7 +519,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
 - (void)tapped:(UITapGestureRecognizer *)gesture
 {
     CGPoint p = [gesture locationInView:self];
-    if (self.controlsVisible && !self.controlsLocked) {
+    if (self.controlsVisible && !self.retryHandler && self.messageLabel.hidden && self.retryButton.hidden && !self.scrubbing) {
         // a tap on the bars is for the buttons (they handle it themselves); one on the picture hides the controls
         if (p.y > self.topInset + TBBarHeight && p.y < [self bottomBarTop]) [self showControls:NO animated:YES];
         else [self showControls:YES animated:NO];
@@ -530,6 +554,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         self.position = self.slider.value * self.duration;
         [self updateTimeLabels];
     }
+    [self updateSponsorThumbMask];
     [self updateChapterLabelForFraction:self.slider.value];
 }
 
@@ -566,6 +591,67 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     self.closeButton.hidden = !self.minimizeButton.hidden;
     [self reloadGestureSettings];
     [self setNeedsLayout];
+}
+
+- (void)showSponsorSegments:(NSArray *)segments
+{
+    self.sponsorSegments = segments;
+    if (!segments.count) self.sponsorTrack.layer.mask = nil;
+    self.markerWidth = -1;
+    [self setNeedsLayout];
+}
+
+- (void)updateSponsorThumbMask
+{
+    if (!self.sponsorSegments.count || self.isLive || self.sponsorTrack.bounds.size.width <= 0) return;
+    CGRect bounds = self.slider.bounds;
+    CGRect track = [self.slider trackRectForBounds:bounds];
+    CGRect thumb = [self.slider thumbRectForBounds:bounds trackRect:track value:self.slider.value];
+    CGFloat center = CGRectGetMidX(thumb) - track.origin.x;
+    CGFloat radius = MIN(thumb.size.width / 2, 14);
+    CGRect cutout = CGRectMake(center - radius, 0, radius * 2, self.sponsorTrack.bounds.size.height);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRect:self.sponsorTrack.bounds];
+    CGRect intersection = CGRectIntersection(cutout, self.sponsorTrack.bounds);
+    if (!CGRectIsEmpty(intersection)) [path appendPath:[UIBezierPath bezierPathWithRect:intersection]];
+    CAShapeLayer *mask = (CAShapeLayer *)self.sponsorTrack.layer.mask;
+    if (!mask) {
+        mask = [CAShapeLayer layer];
+        mask.fillRule = kCAFillRuleEvenOdd;
+        self.sponsorTrack.layer.mask = mask;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    mask.frame = self.sponsorTrack.bounds;
+    mask.path = path.CGPath;
+    [CATransaction commit];
+}
+
+- (void)layoutSponsorTrack:(CGRect)track
+{
+    self.sponsorTrack.frame = track;
+    [self updateSponsorThumbMask];
+    if (self.markerDuration == self.duration && self.markerWidth == track.size.width) return;
+    self.markerDuration = self.duration;
+    self.markerWidth = track.size.width;
+    for (UIView *marker in self.sponsorTrack.subviews) [marker removeFromSuperview];
+    if (self.duration <= 0 || !isfinite(self.duration) || !self.sponsorSegments.count) return;
+    NSDictionary *colors = @{
+        @"sponsor": @0x00d400, @"selfpromo": @0xffff00, @"interaction": @0xcc00ff,
+        @"intro": @0x00ffff, @"outro": @0x0202ed, @"preview": @0x008fd6,
+        @"music_offtopic": @0xff9900, @"filler": @0xff5588
+    };
+    for (TBSponsorSegment *segment in self.sponsorSegments) {
+        NSNumber *value = colors[segment.category];
+        if (!value || !isfinite(segment.start) || !isfinite(segment.end)) continue;
+        CGFloat start = MAX(0, segment.start / self.duration);
+        CGFloat end = MIN(1, segment.end / self.duration);
+        if (end <= start) continue;
+        NSUInteger rgb = value.unsignedIntegerValue;
+        UIView *marker = [[UIView alloc] initWithFrame:CGRectMake(start * track.size.width, 0,
+            MAX(1, (end - start) * track.size.width), track.size.height)];
+        marker.backgroundColor = [UIColor colorWithRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+        [self.sponsorTrack addSubview:marker];
+    }
 }
 
 #pragma mark - Chapters
@@ -949,7 +1035,6 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     CGFloat top = self.topInset;
     // (the controls keep clear of the notch's sides and the home indicator; the gradients run to the edges)
     CGFloat left = self.safeInsets.left, right = self.safeInsets.right, bottom = self.safeInsets.bottom;
-    BOOL narrow = b.size.width < 400;
     self.topGradient.frame = CGRectMake(0, 0, b.size.width, top + TBBarHeight + 20);
     CGFloat bottomHeight = b.size.height - [self bottomBarTop] + 20;
     self.bottomGradient.frame = CGRectMake(0, b.size.height - bottomHeight, b.size.width, bottomHeight);
@@ -986,7 +1071,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     self.backButton.hidden = self.forwardButton.hidden = self.isLive || centerObscured;
     if (centered) {
         CGFloat centerX = (left + b.size.width - right) / 2;
-        CGFloat centerY = (top + TBBarHeight + y - (self.chapterLabel.hidden ? 0 : 15)) / 2;
+        CGFloat centerY = floor(CGRectGetMidY(b));
         self.playButton.frame = CGRectMake(centerX - 26, centerY - 26, 52, 52);
         CGFloat spacing = MIN(76, (b.size.width - left - right) / 3);
         self.backButton.frame = CGRectMake(centerX - spacing - 22, centerY - 22, 44, 44);
@@ -1025,27 +1110,41 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         x += 50;
         self.statusLabel.frame = CGRectMake(x, y + 13, MAX(0, rightX - x - 4), 18);
     } else if (centered) {
-        self.timeLabel.frame = CGRectMake(left + 8, y + 17, MAX(0, rightX - left - 12), 20);
+        CGFloat available = MAX(0, rightX - left - 12);
+        CGFloat timeWidth = MIN(available, ceil([self.timeLabel.text sizeWithFont:self.timeLabel.font].width) + 2);
+        self.timeLabel.frame = CGRectMake(left + 8, y + 17, timeWidth, 20);
+        self.chapterLabel.frame = CGRectMake(CGRectGetMaxX(self.timeLabel.frame) + 8, y + 17, MAX(0, available - timeWidth - 8), 20);
         self.slider.frame = CGRectMake(left + 8, y + 40, MAX(0, b.size.width - left - right - 16), 22);
         self.statusLabel.frame = CGRectZero;
     } else {
-        CGFloat timeW = narrow ? 80 : 110;
-        self.timeLabel.frame = CGRectMake(rightX - timeW, y + 13, timeW, 18);
-        rightX -= timeW + 6;
-        self.slider.frame = CGRectMake(x, y + 3, MAX(0, rightX - x), 30);
+        CGFloat timeW = MIN(MAX(0, rightX - x), ceil([self.timeLabel.text sizeWithFont:self.timeLabel.font].width) + 2);
+        if (!self.chapterLabel.hidden && rightX - x - timeW < 130) {
+            self.timeLabel.frame = CGRectMake(x, y + 1, timeW, 18);
+            self.chapterLabel.frame = CGRectMake(x + timeW + 6, y + 1, MAX(0, rightX - x - timeW - 6), 18);
+            self.slider.frame = CGRectMake(x, y + 17, MAX(0, rightX - x), 22);
+        } else {
+            self.timeLabel.frame = CGRectMake(rightX - timeW, y + 13, timeW, 18);
+            rightX -= timeW + 6;
+            CGFloat chapterW = self.chapterLabel.hidden ? 0 : MIN(120, MAX(0, rightX - x - 86));
+            self.chapterLabel.frame = CGRectMake(rightX - chapterW, y + 13, chapterW, 18);
+            rightX -= chapterW > 0 ? chapterW + 6 : 0;
+            self.slider.frame = CGRectMake(x, y + 3, MAX(0, rightX - x), 30);
+        }
         self.statusLabel.frame = CGRectZero;
     }
     // chapters drawn over the scrubber (videos only)
     if (!self.isLive) {
         CGRect sf = self.slider.frame;
-        CGFloat trackX = sf.origin.x + 2, trackW = MAX(1, sf.size.width - 4);
-        CGFloat cy = sf.origin.y + sf.size.height / 2;
+        CGRect track = [self.slider trackRectForBounds:self.slider.bounds];
+        CGFloat trackX = sf.origin.x + track.origin.x, trackW = MAX(1, track.size.width);
+        CGFloat cy = sf.origin.y + CGRectGetMidY(track);
+        [self layoutSponsorTrack:CGRectMake(trackX, cy - 2, trackW, 4)];
         for (NSUInteger i = 0; i < self.chapterMarkViews.count; i++) {
             UIView *tick = self.chapterMarkViews[i];
             tick.frame = CGRectMake(floor(trackX + trackW * [self.chapterMarkFractions[i] doubleValue]) - 1, cy - 4, 2, 8);
             tick.hidden = NO;
         }
-        self.chapterLabel.frame = CGRectMake(sf.origin.x, centered ? y - 15 : sf.origin.y - 16, sf.size.width, 14);
+
     } else {
         for (UIView *tick in self.chapterMarkViews) tick.hidden = YES;
     }

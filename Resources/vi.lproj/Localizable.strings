@@ -377,3 +377,10 @@
 "Use a TVs and Limited Input devices client with YouTube Data API v3 enabled." = "Dùng ứng dụng khách dành cho TV và thiết bị nhập liệu hạn chế đã bật YouTube Data API v3.";
 "Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project." = "Đăng nhập bằng ứng dụng khách Google dành cho TV và thiết bị nhập liệu hạn chế. Bật YouTube Data API v3 trong dự án của ứng dụng.";
 "Google client ID and secret" = "ID và mã bí mật của ứng dụng khách Google";
+"Original" = "Gốc";
+"Delete" = "Xóa";
+"On this device" = "Trên thiết bị này";
+"On this device and in your account" = "Trên thiết bị này và trong tài khoản của bạn";
+"Remove from recent searches?" = "Xóa khỏi tìm kiếm gần đây?";
+"Remove from watch history?" = "Xóa khỏi lịch sử xem?";
+"Clear watch history?" = "Xóa lịch sử xem?";

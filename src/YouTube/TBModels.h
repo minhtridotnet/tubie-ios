@@ -127,6 +127,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 // One of YouTube's adaptive ("DASH") MP4 files: a single track in a fragmented MP4 with a sidx index, fetched by
 // byte ranges. The media proxy turns its fragments into MPEG-TS (video) or packed AAC (audio) for the player.
 @interface TBDashFormat : NSObject
+@property (nonatomic, copy) NSString *languageCode;
 @property (nonatomic) NSInteger itag;
 @property (nonatomic, copy) NSString *url;
 @property (nonatomic, copy) NSString *codecs;               // "avc1.64001F", "mp4a.40.2"
@@ -151,6 +152,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 
 // An alternate audio rendition (#EXT-X-MEDIA:TYPE=AUDIO)
 @interface TBAudioRendition : NSObject
+@property (nonatomic, copy) NSString *languageCode;
 @property (nonatomic, strong) NSArray *alternates; // additional tracks in the same HLS group
 @property (nonatomic, strong) NSArray *compatibleVariants; // device-compatible video variants in this group
 @property (nonatomic, copy) NSString *groupId;
@@ -163,6 +165,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @end
 
 @interface TBProgressiveFormat : NSObject
+@property (nonatomic, copy) NSString *languageCode;
 @property (nonatomic, copy) NSString *audioTrackName;
 @property (nonatomic, copy) NSString *url;
 @property (nonatomic) NSInteger itag;

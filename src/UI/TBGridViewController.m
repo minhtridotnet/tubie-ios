@@ -3,6 +3,7 @@
 #import "TBCells.h"
 #import "TBNavigator.h"
 #import "TBTheme.h"
+#import "TBAccount.h"
 #import "TBUtils.h"
 #import "TBModern.h"
 #import "TBCommon.h"
@@ -40,6 +41,8 @@ static NSString * const kFooterId = @"footer";
 @property (nonatomic) BOOL fixedList;
 @property (nonatomic, strong) TBHTTPTask *task;
 @property (nonatomic, strong) TBRefreshControl *refreshControl;
+@property (nonatomic, strong) UIActivityIndicatorView *bottomRefresh;
+@property (nonatomic) CGFloat bottomRefreshInset;
 @property (nonatomic, strong) UILabel *messageLabel;
 @property (nonatomic, strong) UIButton *retryButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -116,6 +119,11 @@ static NSString * const kFooterId = @"footer";
     self.refreshControl = [[refreshClass alloc] init];
     [self.refreshControl addTarget:self action:@selector(pulled) forControlEvents:UIControlEventValueChanged];
     [self.collectionView addSubview:self.refreshControl];
+    if (self.refreshableShelves) {
+        self.bottomRefresh = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:[[TBTheme shared] spinnerStyle]];
+        self.bottomRefresh.hidesWhenStopped = YES;
+        [self.collectionView addSubview:self.bottomRefresh];
+    }
 
     UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)];
     press.minimumPressDuration = 0.6;
@@ -193,6 +201,7 @@ static NSString * const kFooterId = @"footer";
     [self.retryButton setBackgroundImage:[t buttonImageHighlighted:YES] forState:UIControlStateHighlighted];
     self.spinner.activityIndicatorViewStyle = t.isDark ? UIActivityIndicatorViewStyleWhiteLarge : UIActivityIndicatorViewStyleGray;
     self.refreshControl.tintColor = t.isDark ? [UIColor whiteColor] : nil;
+    self.bottomRefresh.activityIndicatorViewStyle = [t spinnerStyle];
     [self.collectionView reloadData];
 }
 
@@ -233,7 +242,7 @@ static NSString * const kFooterId = @"footer";
 
 - (void)pulled
 {
-    if (self.fixedList) { [self.refreshControl endRefreshing]; return; }
+    if (self.fixedList && !self.refreshableShelves) { [self.refreshControl endRefreshing]; return; }
     [self reload];
 }
 
@@ -409,6 +418,13 @@ static NSString * const kFooterId = @"footer";
     self.hasMore = NO;
     [self.spinner stopAnimating];
     [self.refreshControl endRefreshing];
+    if (self.bottomRefreshInset) {
+        UIEdgeInsets inset = self.collectionView.contentInset;
+        inset.bottom -= self.bottomRefreshInset;
+        self.bottomRefreshInset = 0;
+        self.collectionView.contentInset = inset;
+        [self.bottomRefresh stopAnimating];
+    }
     [self.sections setArray:shelves ?: @[]];
     [self.collectionView reloadData];
     [self showMessage:self.items.count ? nil : self.emptyText retry:NO];
@@ -600,6 +616,17 @@ static NSString * const kFooterId = @"footer";
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate
 {
     if ([self.refreshControl isKindOfClass:[TBRefreshControl class]]) [self.refreshControl trackScrollView:scrollView released:YES];
+    if (!self.refreshableShelves || self.bottomRefreshInset || self.refreshControl.isRefreshing) return;
+    UIEdgeInsets inset = scrollView.contentInset;
+    CGFloat bottom = MAX(-inset.top, scrollView.contentSize.height - scrollView.bounds.size.height + inset.bottom);
+    if (scrollView.contentOffset.y < bottom + 60) return;
+    self.bottomRefreshInset = 44;
+    self.bottomRefresh.center = CGPointMake(scrollView.bounds.size.width / 2, bottom + scrollView.bounds.size.height + 22);
+    [scrollView bringSubviewToFront:self.bottomRefresh];
+    [self.bottomRefresh startAnimating];
+    inset.bottom += self.bottomRefreshInset;
+    scrollView.contentInset = inset;
+    [self reload];
 }
 
 #pragma mark - Long press
@@ -610,6 +637,15 @@ static NSString * const kFooterId = @"footer";
     NSIndexPath *ip = [self.collectionView indexPathForItemAtPoint:[gesture locationInView:self.collectionView]];
     id item = ip ? [self itemAt:ip] : nil;
     if (!item) return;
+    if (self.confirmsHistoryRemoval && [item isKindOfClass:[TBVideo class]]) {
+        TBVideo *video = item;
+        NSString *scope = [[TBAccount shared] isSignedIn] ? L(@"On this device and in your account") : L(@"On this device");
+        NSString *message = [NSString stringWithFormat:@"%@\n%@", video.title ?: @"", scope];
+        [TBUtils confirmHistoryDeletion:L(@"Remove from watch history?") message:message completion:^{
+            if (self.onRemoveItem) self.onRemoveItem(item);
+        }];
+        return;
+    }
     self.pressedItem = item;
     UIActionSheet *sheet = [[RetroActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:L(@"Cancel") destructiveButtonTitle:L(@"Remove") otherButtonTitles:nil];
     PSUICollectionViewCell *cell = [self.collectionView cellForItemAtIndexPath:ip];

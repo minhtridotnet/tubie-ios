@@ -57,6 +57,7 @@
 @interface TBCommentCell : UITableViewCell
 + (NSString *)reuseIdentifier;
 + (CGFloat)heightForComment:(id)comment width:(CGFloat)width expanded:(BOOL)expanded;
+- (void)showCreatorHeart:(TBChannel *)channel;
 - (void)configureWithComment:(id)comment expanded:(BOOL)expanded;
 @property (nonatomic, copy) dispatch_block_t onReadMore;
 - (void)setMediaPreviewVisible:(BOOL)visible;

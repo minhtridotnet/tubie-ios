@@ -70,6 +70,7 @@
 - (UIImage *)liveDotImage;
 - (UIImage *)emoteIcon;                     // smiley for the emote picker button
 - (UIImage *)checkmarkImage;
+- (UIImage *)creatorHeartIcon;
 - (UIImage *)disclosureChevronImage;        // grey chevron for custom cells
 
 // Fonts

@@ -138,9 +138,52 @@
     for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:NO];
 }
 
+- (void)setCreator:(TBChannel *)creator
+{
+    _creator = creator;
+    if (self.isViewLoaded) [self.tableView reloadData];
+}
+
+- (void)transitionRepliesOpening:(BOOL)opening change:(dispatch_block_t)change
+{
+    UIView *panel = self.tableView.superview;
+    if (!panel.window || !self.inlineVisible) { change(); return; }
+    CGSize size = panel.bounds.size;
+    UIGraphicsBeginImageContextWithOptions(size, YES, [UIScreen mainScreen].scale);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    if (context) [panel.layer renderInContext:context];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) { change(); return; }
+    UIImageView *snapshot = [[UIImageView alloc] initWithImage:image];
+    snapshot.frame = panel.bounds;
+    [panel addSubview:snapshot];
+    panel.userInteractionEnabled = NO;
+    change();
+    [self.tableView layoutIfNeeded];
+    CGAffineTransform down = CGAffineTransformMakeTranslation(0, size.height);
+    if (opening) {
+        self.tableView.transform = self.inlineNavigationView.transform = down;
+        [panel bringSubviewToFront:self.tableView];
+        [panel bringSubviewToFront:self.inlineNavigationView];
+    }
+    [UIView animateWithDuration:0.24 animations:^{
+        if (opening) self.tableView.transform = self.inlineNavigationView.transform = CGAffineTransformIdentity;
+        else snapshot.transform = down;
+    } completion:^(BOOL finished) {
+        [snapshot removeFromSuperview];
+        panel.userInteractionEnabled = YES;
+    }];
+}
+
 - (void)backToComments
 {
     if (!self.parentComment) { if (self.closeInlinePanel) self.closeInlinePanel(); return; }
+    [self transitionRepliesOpening:NO change:^{ [self restoreComments]; }];
+}
+
+- (void)restoreComments
+{
     self.generation++;
     [self.task cancel]; self.task = nil;
     [self.postTask cancel]; self.postTask = nil;
@@ -161,6 +204,11 @@
 }
 
 - (void)openInlineReplies:(TBComment *)comment
+{
+    [self transitionRepliesOpening:YES change:^{ [self loadInlineReplies:comment]; }];
+}
+
+- (void)loadInlineReplies:(TBComment *)comment
 {
     self.generation++;
     [self.task cancel]; self.task = nil;
@@ -309,6 +357,7 @@
     TBComment *comment = self.comments[(NSUInteger)indexPath.row];
     BOOL expanded = comment == self.parentComment || [self.expandedComments containsObject:comment.commentId.length ? (id)comment.commentId : comment];
     [cell configureWithComment:comment expanded:expanded];
+    if (comment.isHearted) [cell showCreatorHeart:self.creator];
     if (comment == self.parentComment) [[TBTheme shared] setDisclosureIndicatorForCell:cell enabled:NO];
     __weak TBCommentsViewController *weakSelf = self;
     cell.onLink = ^(NSString *url, UIView *anchor) {

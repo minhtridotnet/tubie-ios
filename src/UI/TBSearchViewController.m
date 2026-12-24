@@ -4,6 +4,7 @@
 #import "TBSettings.h"
 #import "TBTheme.h"
 #import "TBCommon.h"
+#import "TBUtils.h"
 
 @interface TBSearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -253,8 +254,10 @@
         if ((NSUInteger)indexPath.row < recent.count) {
             self.searchBar.text = recent[(NSUInteger)indexPath.row];
         } else {
-            [TBSettings clearRecentSearches];
-            [tableView reloadData];
+            [TBUtils confirmHistoryDeletion:L(@"Clear recent searches") message:L(@"On this device") completion:^{
+                [TBSettings clearRecentSearches];
+                [tableView reloadData];
+            }];
             return;
         }
     } else {
@@ -262,6 +265,22 @@
     }
     [self.searchBar resignFirstResponder];
     [self runSearch];
+}
+
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    return [self showsRecent] && (NSUInteger)indexPath.row < [TBSettings recentSearches].count;
+}
+
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    if (style != UITableViewCellEditingStyleDelete || ![self tableView:tableView canEditRowAtIndexPath:indexPath]) return;
+    NSString *query = [TBSettings recentSearches][(NSUInteger)indexPath.row];
+    [tableView setEditing:NO animated:YES];
+    [TBUtils confirmHistoryDeletion:L(@"Remove from recent searches?") message:query completion:^{
+        [TBSettings removeRecentSearch:query];
+        [tableView reloadData];
+    }];
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView

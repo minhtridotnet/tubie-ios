@@ -43,6 +43,8 @@ typedef TBHTTPTask *(^TBGridLoader)(NSString *continuation, TBItemsCompletion co
 @property (nonatomic, copy) void (^onSelectItem)(id item);
 // A long press offers to remove the item (history, watch later) when this is set
 @property (nonatomic, copy) void (^onRemoveItem)(id item);
+@property (nonatomic) BOOL confirmsHistoryRemoval;
+@property (nonatomic) BOOL refreshableShelves;
 // "More" of a shelf header
 @property (nonatomic, copy) void (^onSelectShelf)(TBShelf *shelf);
 

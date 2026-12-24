@@ -394,3 +394,10 @@
 "Use a TVs and Limited Input devices client with YouTube Data API v3 enabled." = "Use a TVs and Limited Input devices client with YouTube Data API v3 enabled.";
 "Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project." = "Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project.";
 "Google client ID and secret" = "Google client ID and secret";
+"Original" = "Original";
+"Delete" = "Delete";
+"On this device" = "On this device";
+"On this device and in your account" = "On this device and in your account";
+"Remove from recent searches?" = "Remove from recent searches?";
+"Remove from watch history?" = "Remove from watch history?";
+"Clear watch history?" = "Clear watch history?";

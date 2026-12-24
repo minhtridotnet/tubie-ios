@@ -252,6 +252,7 @@ static NSDictionary *TBParseAttributes(NSString *list)
             if ([a[@"URI"] length] && !url.host.length) continue;
             TBAudioRendition *r = [[TBAudioRendition alloc] init];
             r.groupId = group;
+            r.languageCode = a[@"LANGUAGE"];
             r.name = a[@"NAME"] ?: @"Default";
             r.url = url.absoluteString;
             NSMutableDictionary *track = [@{@"displayName": r.name} mutableCopy];
@@ -311,7 +312,7 @@ static NSDictionary *TBParseAttributes(NSString *list)
             }
             primary.alternates = alternates;
         }
-        *renditions = [audioByGroup allValues];
+        *renditions = [audioByGroup objectsForKeys:[[audioByGroup allKeys] sortedArrayUsingSelector:@selector(compare:)] notFoundMarker:[NSNull null]];
     }
     return compatible;
 }

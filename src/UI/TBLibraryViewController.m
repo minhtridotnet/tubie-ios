@@ -103,6 +103,7 @@
             }];
         }];
         grid.title = L(@"History");
+        grid.confirmsHistoryRemoval = YES;
         grid.emptyText = L(@"Nothing watched yet.");
         __weak TBGridViewController *weakGrid = grid;
         grid.onRemoveItem = ^(id item) {
@@ -198,6 +199,7 @@
     switch (indexPath.row) {
         case 0: {
             grid.title = L(@"History");
+            grid.confirmsHistoryRemoval = YES;
             grid.emptyText = L(@"Nothing watched yet.");
             [grid replaceItems:[library history]];
             grid.onRemoveItem = ^(id item) {
@@ -234,9 +236,11 @@
 
 - (void)clearHistoryTapped
 {
-    [[TBLibrary shared] clearHistory];
     UIViewController *top = self.navigationController.topViewController;
-    if ([top isKindOfClass:[TBGridViewController class]]) [(TBGridViewController *)top replaceItems:@[]];
+    [TBUtils confirmHistoryDeletion:L(@"Clear watch history?") message:L(@"On this device") completion:^{
+        [[TBLibrary shared] clearHistory];
+        if ([top isKindOfClass:[TBGridViewController class]]) [(TBGridViewController *)top replaceItems:@[]];
+    }];
 }
 
 @end
