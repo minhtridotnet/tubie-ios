@@ -24,6 +24,7 @@
 - (void)fillCachedVideoDates:(NSArray *)items;
 - (NSArray *)history;
 - (void)addToHistory:(TBVideo *)video;
+- (void)cacheHistoryAvatars:(NSDictionary *)byChannel;
 // A video opened by its id alone gets its title and channel later: the entries in history and watch later follow
 - (void)updateDetailsOf:(TBVideo *)video;
 - (void)updatePosition:(NSTimeInterval)position forVideo:(NSString *)videoId;

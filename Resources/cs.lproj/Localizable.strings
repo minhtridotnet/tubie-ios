@@ -469,3 +469,8 @@
 "Log file" = "Soubor protokolu";
 "Loudness" = "Hlasitost nahrávky";
 "Buffering" = "Načítání do paměti";
+"Viewport / Frames" = "Plocha / snímky";
+"Current / Optimal" = "Aktuální / optimální";
+"Video / Audio" = "Video / zvuk";
+"%@ dropped" = "Vynecháno: %@";
+"Move stats" = "Přesunout statistiky";

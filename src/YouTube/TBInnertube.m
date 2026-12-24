@@ -277,6 +277,15 @@ static TBPlaylist *TBPlaylistFromLockup(NSDictionary *lockup)
     return p;
 }
 
+static BOOL TBIsSubscriberCount(NSString *text)
+{
+    if (!text.length) return NO;
+    NSString *lower = [text lowercaseString];
+    return [lower rangeOfString:@"subscriber"].location != NSNotFound ||
+           [lower rangeOfString:@"odběratel"].location != NSNotFound ||
+           [lower rangeOfString:@"đăng ký"].location != NSNotFound;
+}
+
 static TBChannel *TBChannelFromLockup(NSDictionary *lockup)
 {
     TBChannel *c = [[TBChannel alloc] init];
@@ -291,7 +300,7 @@ static TBChannel *TBChannelFromLockup(NSDictionary *lockup)
             NSString *text = TBText(TBDict(part)[@"text"]);
             if (!text.length) continue;
             if ([text hasPrefix:@"@"]) c.handle = text;
-            else if (!c.subscribersText.length && [text rangeOfString:@"subscriber" options:NSCaseInsensitiveSearch].location != NSNotFound) c.subscribersText = text;
+            else if (!c.subscribersText.length && TBIsSubscriberCount(text)) c.subscribersText = text;
             else if (!c.videoCountText.length && [text rangeOfString:@"video" options:NSCaseInsensitiveSearch].location != NSNotFound) c.videoCountText = text;
         }
     }
@@ -781,7 +790,7 @@ static NSString *TBCommentCountLabel(NSString *text)
                 NSString *text = TBText(TBDict(part)[@"text"]);
                 if (!text.length) continue;
                 if ([text hasPrefix:@"@"]) { if (!c.handle.length) c.handle = text; }
-                else if ([text rangeOfString:@"subscriber" options:NSCaseInsensitiveSearch].location != NSNotFound || [text rangeOfString:@"odběratel" options:NSCaseInsensitiveSearch].location != NSNotFound) c.subscribersText = text;
+                else if (TBIsSubscriberCount(text)) c.subscribersText = text;
                 else if ([text rangeOfString:@"video" options:NSCaseInsensitiveSearch].location != NSNotFound) c.videoCountText = text;
             }
         }
@@ -1151,7 +1160,7 @@ static NSString *TBCommentCountLabel(NSString *text)
             c.title = TBText(owner[@"title"]);
             c.channelId = TBBrowseIdIn(owner[@"title"]) ?: TBBrowseIdIn(owner[@"navigationEndpoint"]);
             c.avatarURL = TBArtworkURL(owner[@"thumbnail"], TBChannelArtworkWidth(160));
-            c.subscribersText = TBText(owner[@"subscriberCountText"]);
+            c.subscribersText = TBText(owner[@"subscriberCountText"]) ?: TBText(owner[@"subscriberCount"]);
             // Collaborative videos can have several separately linked names in the owner title.
             // Pair the first channel's name with its endpoint; an ambiguous avatar is fetched by channel ID.
             for (id value in TBArr(TBDict(owner[@"title"])[@"runs"])) {

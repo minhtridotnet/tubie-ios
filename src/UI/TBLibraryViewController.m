@@ -107,6 +107,8 @@
             }];
         }];
         grid.title = L(@"History");
+        grid.refreshableShelves = YES;
+        grid.loadsChannelAvatars = YES;
         grid.confirmsHistoryRemoval = YES;
         grid.emptyText = L(@"Nothing watched yet.");
         __weak TBGridViewController *weakGrid = grid;
@@ -115,9 +117,7 @@
             NSString *vid = [(TBVideo *)item videoId];
             [[TBLibrary shared] removeFromHistory:vid];
             [TBLibraryViewController reportHistoryRemoval:vid];
-            NSMutableArray *curr = [weakGrid.items mutableCopy];
-            [curr removeObject:item];
-            [weakGrid replaceItems:curr];
+            [weakGrid removeLoadedItem:item];
         };
         [self.navigationController pushViewController:grid animated:YES];
         return;
@@ -203,6 +203,12 @@
     switch (indexPath.row) {
         case 0: {
             grid.title = L(@"History");
+            grid.refreshableShelves = YES;
+            grid.loadsChannelAvatars = YES;
+            grid.loader = ^TBHTTPTask *(NSString *continuation, TBItemsCompletion completion) {
+                completion([library history], nil, nil);
+                return nil;
+            };
             grid.confirmsHistoryRemoval = YES;
             grid.emptyText = L(@"Nothing watched yet.");
             [grid replaceItems:[library history]];

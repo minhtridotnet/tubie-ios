@@ -413,3 +413,8 @@
 "Log file" = "Tệp nhật ký";
 "Loudness" = "Độ lớn âm thanh";
 "Buffering" = "Đang tải bộ đệm";
+"Viewport / Frames" = "Khung / hình";
+"Current / Optimal" = "Hiện tại / tối ưu";
+"Video / Audio" = "Video / âm thanh";
+"%@ dropped" = "Rớt %@ hình";
+"Move stats" = "Di chuyển thống kê";

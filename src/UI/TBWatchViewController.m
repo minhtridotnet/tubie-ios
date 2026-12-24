@@ -165,6 +165,22 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic, strong) NSArray *buttons;
 @end
 
+@interface TBWatchChannelCell : UITableViewCell
+@end
+
+@implementation TBWatchChannelCell
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    // The avatar is drawn separately. Reserve its space even when UIKit hides imageView.
+    CGFloat left = 62;
+    CGFloat width = MAX(0, self.contentView.bounds.size.width - left - 6);
+    BOOL hasCount = self.detailTextLabel.text.length > 0;
+    self.textLabel.frame = CGRectMake(left, hasCount ? 10 : 20, width, 20);
+    self.detailTextLabel.frame = CGRectMake(left, 31, width, 18);
+}
+@end
+
 @interface TBWatchActionButton : UIButton
 @end
 @implementation TBWatchActionButton
@@ -851,6 +867,11 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             s.relatedTask = nil;
             [s updateRelatedFooter];
         }
+        TBChannel *previous = s.info.channel;
+        if ([previous.channelId isEqualToString:info.channel.channelId]) {
+            if (!info.channel.subscribersText.length) info.channel.subscribersText = previous.subscribersText;
+            if (!info.channel.avatarURL.length) info.channel.avatarURL = previous.avatarURL;
+        }
         s.info = info;
         [[TBLibrary shared] fillCachedVideoDates:info.related];
         s.relatedVisible = s.playbackSession.relatedVisible;
@@ -937,7 +958,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.video.channelName = channel.title ?: @"";
     self.video.channelAvatarURL = channel.avatarURL;
     self.playerView.subtitle = self.video.channelName;
-    if (channel.avatarURL.length || [self.requestedChannelId isEqualToString:channelId]) return;
+    if (!self.info || (channel.avatarURL.length && channel.subscribersText.length) ||
+        [self.requestedChannelId isEqualToString:channelId]) return;
     [self.channelTask cancel];
     self.requestedChannelId = channelId;
     NSString *videoId = self.video.videoId;
@@ -947,10 +969,14 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         if (!s || ![s.video.videoId isEqualToString:videoId] || ![s.video.channelId isEqualToString:channelId] || ![s.requestedChannelId isEqualToString:channelId]) return;
         s.channelTask = nil;
         if (![details.channelId isEqualToString:channelId]) return;
-        if (details.title.length) s.video.channelName = details.title;
-        if (details.avatarURL.length) s.video.channelAvatarURL = details.avatarURL;
-        s.info.channel = details;
-        s.commentsPanel.creator = details;
+        TBChannel *current = s.info.channel;
+        if (![current.channelId isEqualToString:channelId]) return;
+        if (!current.title.length) current.title = details.title;
+        if (!current.avatarURL.length) current.avatarURL = details.avatarURL;
+        if (!current.subscribersText.length) current.subscribersText = details.subscribersText;
+        s.video.channelName = current.title ?: s.video.channelName;
+        s.video.channelAvatarURL = current.avatarURL;
+        s.commentsPanel.creator = current;
         s.playerView.subtitle = s.video.channelName;
         [[TBLibrary shared] updateDetailsOf:s.video];
         [s reloadWatchTables];
@@ -3224,11 +3250,15 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             return cell;
         }
         case TBWatchSectionChannel: {
-            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+            UITableViewCell *cell = [[TBWatchChannelCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
             [t styleCell:cell];
             cell.textLabel.text = self.video.channelName ?: L(@"Channel");
             cell.textLabel.font = [UIFont boldSystemFontOfSize:15];
             cell.detailTextLabel.text = self.info.channel.subscribersText ?: @"";
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+            cell.detailTextLabel.adjustsFontSizeToFitWidth = YES;
+            cell.detailTextLabel.minimumFontSize = 10;
+            cell.detailTextLabel.numberOfLines = 1;
             cell.detailTextLabel.textColor = [t secondaryTextColor];
             cell.detailTextLabel.backgroundColor = [UIColor clearColor];
             TBImageView *avatar = [[TBImageView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
@@ -3251,7 +3281,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             [subscribe setBackgroundImage:subscribed ? [t buttonImageHighlighted:NO] : [t accentButtonImageHighlighted:NO disabled:NO] forState:UIControlStateNormal];
             [subscribe setBackgroundImage:subscribed ? [t buttonImageHighlighted:YES] : [t accentButtonImageHighlighted:YES disabled:NO] forState:UIControlStateHighlighted];
             [subscribe addTarget:self action:@selector(subscribeTapped) forControlEvents:UIControlEventTouchUpInside];
-            subscribe.frame = CGRectMake(0, 0, 106, 30);
+            CGFloat buttonWidth = tableView.bounds.size.width <= 340 ? 92 : 106;
+            subscribe.titleLabel.adjustsFontSizeToFitWidth = YES;
+            subscribe.titleLabel.minimumFontSize = 10;
+            subscribe.frame = CGRectMake(0, 0, buttonWidth, 30);
             cell.accessoryView = subscribe;
             cell.selectionStyle = UITableViewCellSelectionStyleBlue;
             return cell;

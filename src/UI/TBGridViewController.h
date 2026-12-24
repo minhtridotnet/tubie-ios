@@ -47,6 +47,8 @@ typedef TBHTTPTask *(^TBGridLoader)(NSString *continuation, TBItemsCompletion co
 @property (nonatomic, copy) void (^onRemoveItem)(id item);
 @property (nonatomic) BOOL confirmsHistoryRemoval;
 @property (nonatomic) BOOL refreshableShelves;
+@property (nonatomic) BOOL loadsChannelAvatars;
+- (void)removeLoadedItem:(id)item;
 // "More" of a shelf header
 @property (nonatomic, copy) void (^onSelectShelf)(TBShelf *shelf);
 

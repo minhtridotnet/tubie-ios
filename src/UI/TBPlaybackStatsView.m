@@ -135,14 +135,42 @@ static NSString *TBDroppedFrames(AVPlayerItem *item)
 @end
 
 typedef NS_ENUM(NSUInteger, TBStatsRow) {
-    TBStatsID, TBStatsCPN, TBStatsViewport, TBStatsDropped, TBStatsCurrent, TBStatsOptimal,
-    TBStatsVolume, TBStatsLoudness, TBStatsColor, TBStatsVideo, TBStatsAudio, TBStatsStream, TBStatsSpeed,
+    TBStatsID, TBStatsCPN, TBStatsViewport, TBStatsCurrent,
+    TBStatsVolume, TBStatsLoudness, TBStatsColor, TBStatsCodecs, TBStatsStream, TBStatsSpeed,
     TBStatsActivity, TBStatsBuffer, TBStatsPosition, TBStatsDate, TBStatsRowCount
 };
+
+static const CGFloat TBStatsScrollWidth = 22;
+static const CGFloat TBStatsButtonWidth = 32;
+
+@interface TBStatsMoveHandle : UIView
+@end
+
+@implementation TBStatsMoveHandle
+- (void)drawRect:(CGRect)rect
+{
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGContextTranslateCTM(context, CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    CGContextSetStrokeColorWithColor(context, [UIColor whiteColor].CGColor);
+    CGContextSetLineWidth(context, 1.5);
+    CGContextSetLineCap(context, kCGLineCapRound);
+    CGContextSetLineJoin(context, kCGLineJoinRound);
+    for (NSUInteger i = 0; i < 4; i++) {
+        CGContextMoveToPoint(context, 0, 0);
+        CGContextAddLineToPoint(context, 0, -8);
+        CGContextMoveToPoint(context, -3, -5);
+        CGContextAddLineToPoint(context, 0, -8);
+        CGContextAddLineToPoint(context, 3, -5);
+        CGContextStrokePath(context);
+        CGContextRotateCTM(context, M_PI_2);
+    }
+}
+@end
 
 @interface TBPlaybackStatsView ()
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) UIView *handle;
+@property (nonatomic, strong) UIView *scrollStrip;
 @property (nonatomic, strong) UIButton *closeButton;
 @property (nonatomic, strong) NSArray *labels;
 @property (nonatomic, strong) NSArray *values;
@@ -161,23 +189,21 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
 {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.82];
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
     self.layer.cornerRadius = 5;
     self.clipsToBounds = YES;
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
     _scroll.alwaysBounceVertical = NO;
     _scroll.indicatorStyle = UIScrollViewIndicatorStyleWhite;
     [self addSubview:_scroll];
-    _handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 30)];
-    UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 100, 30)];
-    grip.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    grip.text = @"━━━";
-    grip.textAlignment = UITextAlignmentCenter;
-    grip.backgroundColor = [UIColor clearColor];
-    grip.textColor = [UIColor lightGrayColor];
-    [_handle addSubview:grip];
-    _handle.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
-    [self addSubview:_handle];
+    _scrollStrip = [[UIView alloc] initWithFrame:CGRectZero];
+    _scrollStrip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+    _scrollStrip.userInteractionEnabled = NO;
+    [self addSubview:_scrollStrip];
+    _handle = [[TBStatsMoveHandle alloc] initWithFrame:CGRectZero];
+    _handle.backgroundColor = [UIColor clearColor];
+    _handle.isAccessibilityElement = YES;
+    _handle.accessibilityLabel = L(@"Move stats");
     [_handle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
     _closeButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_closeButton setTitle:@"×" forState:UIControlStateNormal];
@@ -186,11 +212,11 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
     [_closeButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_closeButton];
 
-    NSArray *titles = @[L(@"Video ID"), @"CPN", L(@"Viewport"), L(@"Dropped frames"), L(@"Current res"),
-        L(@"Optimal res"), L(@"Volume"), L(@"Loudness"), L(@"Color"), L(@"Video"), L(@"Audio"), L(@"Stream / client"),
+    NSArray *titles = @[L(@"Video ID"), @"CPN", L(@"Viewport / Frames"), L(@"Current / Optimal"),
+        L(@"Volume"), L(@"Loudness"), L(@"Color"), L(@"Video / Audio"), L(@"Stream / client"),
         L(@"Connection speed"), L(@"Network activity"), L(@"Buffer health"), L(@"Position"), L(@"Date")];
     NSMutableArray *labels = [NSMutableArray array], *values = [NSMutableArray array];
-    CGFloat size = TBIsPad() ? 13 : 11;
+    CGFloat size = [TBUtils screenScale] > 1 ? 11 : 12;
     for (NSString *title in titles) {
         UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
         label.font = [UIFont fontWithName:@"Courier-Bold" size:size];
@@ -200,14 +226,16 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
         label.textAlignment = UITextAlignmentRight;
         label.textColor = [UIColor whiteColor];
         label.backgroundColor = [UIColor clearColor];
-        [_scroll addSubview:label];
+        if (labels.count == 0) [self addSubview:label];
+        else [_scroll addSubview:label];
         [labels addObject:label];
         UILabel *value = [[UILabel alloc] initWithFrame:CGRectZero];
         value.font = [UIFont fontWithName:@"Courier" size:size];
         value.textColor = [UIColor whiteColor];
         value.backgroundColor = [UIColor clearColor];
         value.numberOfLines = 0;
-        [_scroll addSubview:value];
+        if (values.count == 0) [self addSubview:value];
+        else [_scroll addSubview:value];
         [values addObject:value];
     }
     _labels = labels;
@@ -241,11 +269,21 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
     CGRect area = UIEdgeInsetsInsetRect(player.bounds, UIEdgeInsetsMake(player.topInset + 44, safe.left + 4, safe.bottom + 4, safe.right + 4));
     if (area.size.width < 100 || area.size.height < 60) return;
     CGFloat width = MIN(area.size.width, TBIsPad() ? 510 : 390);
-    CGFloat height = MIN(area.size.height, TBIsPad() ? 390 : 350);
+    CGFloat height = MIN(area.size.height, [TBUtils screenScale] > 1 ? 240 : 268);
     CGPoint origin = self.preferredOrigin;
     origin.x = MIN(MAX(origin.x, area.origin.x), CGRectGetMaxX(area) - width);
     origin.y = MIN(MAX(origin.y, area.origin.y), CGRectGetMaxY(area) - height);
     self.frame = CGRectMake(origin.x, origin.y, width, height);
+}
+
+// Only the two buttons and the scrolling gutter take touches from the player.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+    if (self.hidden || !self.userInteractionEnabled || !CGRectContainsPoint(self.bounds, point)) return nil;
+    if (CGRectContainsPoint(self.closeButton.frame, point)) return self.closeButton;
+    if (CGRectContainsPoint(self.handle.frame, point)) return self.handle;
+    if (self.scroll.scrollEnabled && CGRectContainsPoint(self.scrollStrip.frame, point)) return self.scroll;
+    return nil;
 }
 
 - (void)drag:(UIPanGestureRecognizer *)gesture
@@ -260,28 +298,42 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
 {
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width;
-    self.handle.frame = CGRectMake(0, 0, width - 36, 30);
-    self.closeButton.frame = CGRectMake(width - 36, 0, 36, 30);
-    self.scroll.frame = CGRectMake(0, 30, width, self.bounds.size.height - 30);
-    CGFloat labelWidth = MIN(width * .42, TBIsPad() ? 174 : 122);
-    CGFloat valueX = labelWidth + 12, right = width - 8, y = 4;
-    CGFloat lineHeight = TBIsPad() ? 19 : 16;
+    CGFloat buttons = 2 * TBStatsButtonWidth;
+    self.handle.frame = CGRectMake(width - buttons, 0, TBStatsButtonWidth, 28);
+    self.closeButton.frame = CGRectMake(width - TBStatsButtonWidth, 0, TBStatsButtonWidth, 28);
+
+    CGFloat labelWidth = MIN(width * .38, 146);
+    CGFloat valueX = labelWidth + 10, right = width - TBStatsScrollWidth - 4, y = 4;
+    CGFloat lineHeight = [TBUtils screenScale] > 1 ? 16 : 18;
     for (NSUInteger i = 0; i < TBStatsRowCount; i++) {
         UILabel *label = self.labels[i], *value = self.values[i];
         label.frame = CGRectMake(4, y, labelWidth, lineHeight);
         CGFloat valueWidth = right - valueX;
+        // Leave space for the fixed controls even when the first line wraps.
+        if (i == TBStatsID) valueWidth = width - buttons - valueX - 4;
         if (i >= TBStatsSpeed && i <= TBStatsBuffer) {
             TBStatsGraph *graph = self.graphs[i - TBStatsSpeed];
             CGFloat graphWidth = MIN(150, floor(valueWidth * .48));
             graph.frame = CGRectMake(right - graphWidth, y + 1, graphWidth, lineHeight - 2);
             valueWidth -= graphWidth + 4;
         }
-        CGFloat height = MAX(lineHeight, ceil([value.text sizeWithFont:value.font constrainedToSize:CGSizeMake(valueWidth, 200)].height));
-        value.frame = CGRectMake(valueX, y, valueWidth, height);
-        y += height;
+        CGFloat height = MAX(lineHeight, ceil([value.text sizeWithFont:value.font constrainedToSize:CGSizeMake(MAX(1, valueWidth), 200)].height));
+        if (i == TBStatsID) {
+            height = MAX(height, 24);
+            CGFloat top = y + height;
+            self.scroll.frame = CGRectMake(0, top, width, MAX(0, self.bounds.size.height - top));
+            self.scrollStrip.frame = CGRectMake(width - TBStatsScrollWidth, top, TBStatsScrollWidth, self.scroll.bounds.size.height);
+            value.frame = CGRectMake(valueX, y, valueWidth, height);
+            y = 0;
+        } else {
+            value.frame = CGRectMake(valueX, y, valueWidth, height);
+            y += height;
+        }
     }
     self.scroll.contentSize = CGSizeMake(width, y + 4);
     self.scroll.scrollEnabled = self.scroll.contentSize.height > self.scroll.bounds.size.height;
+    if (!self.scroll.scrollEnabled) self.scroll.contentOffset = CGPointZero;
+    self.scrollStrip.hidden = !self.scroll.scrollEnabled;
 }
 
 - (void)setValueText:(NSString *)text row:(TBStatsRow)row
@@ -339,8 +391,10 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
     BOOL differentMP4 = !variant && source.progressiveUserAgent.length && ![source.progressiveUserAgent isEqualToString:info.mediaUserAgent];
     [self setValueText:differentMP4 ? nil : info.cpn row:TBStatsCPN];
     CGSize viewport = player.bounds.size;
-    [self setValueText:[NSString stringWithFormat:@"%.0f×%.0f*%.2f", viewport.width, viewport.height, [TBUtils screenScale]] row:TBStatsViewport];
-    [self setValueText:TBDroppedFrames(item) row:TBStatsDropped];
+    NSString *dropped = TBDroppedFrames(item);
+    if (![dropped isEqualToString:TBMissing]) dropped = [NSString stringWithFormat:L(@"%@ dropped"), dropped];
+    [self setValueText:[NSString stringWithFormat:@"%.0f×%.0f*%.2f / %@", viewport.width, viewport.height,
+        [TBUtils screenScale], dropped] row:TBStatsViewport];
     CGSize size = item.presentationSize;
     if (size.width <= 0 || size.height <= 0) {
         size = variant ? CGSizeMake(variant.width, variant.height) : CGSizeMake(mp4.width, mp4.height);
@@ -349,11 +403,10 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
     NSString *current = TBResolution(size.width, size.height, fps);
     if ([current isEqualToString:TBMissing] && source.progressiveHeight > 0 && !variant)
         current = [NSString stringWithFormat:@"%ldp", (long)source.progressiveHeight];
-    [self setValueText:current row:TBStatsCurrent];
     TBVariant *optimal = [source availableVariants].firstObject;
     NSString *best = optimal ? TBResolution(optimal.width, optimal.height, optimal.frameRate) : TBResolution(mp4.width, mp4.height, mp4.frameRate);
     if (!optimal && source.progressiveHeight > 0 && !mp4.width) best = [NSString stringWithFormat:@"%ldp", (long)source.progressiveHeight];
-    [self setValueText:best row:TBStatsOptimal];
+    [self setValueText:[NSString stringWithFormat:@"%@ / %@", current, best] row:TBStatsCurrent];
 
     CGFloat volume = [player systemVolume];
     NSString *level = isfinite(volume) && volume >= 0 ? [NSString stringWithFormat:@"%.0f%%", 100 * volume] : TBMissing;
@@ -374,8 +427,9 @@ typedef NS_ENUM(NSUInteger, TBStatsRow) {
     }
     NSInteger videoTag = variant.dash.itag ?: mp4.itag ?: TBMediaItag(variant.url ?: mp4.url ?: source.progressiveURL);
     NSInteger audioTag = audio.dash.itag ?: TBMediaItag(audio.url);
-    [self setValueText:TBCodecName(videoCodec, videoTag) row:TBStatsVideo];
-    [self setValueText:TBCodecName(audio.dash.codecs ?: audioCodec, audioTag) row:TBStatsAudio];
+    NSString *videoText = TBCodecName(videoCodec, videoTag);
+    NSString *audioText = TBCodecName(audio.dash.codecs ?: audioCodec, audioTag);
+    [self setValueText:[NSString stringWithFormat:@"%@ / %@", videoText, audioText] row:TBStatsCodecs];
     NSString *client = info.clientName ?: info.sourceIdentifier ?: TBMissing;
     if (differentMP4) client = TBMissing;
     [self setValueText:[NSString stringWithFormat:@"%@ / %@", TBStreamName(source), client] row:TBStatsStream];

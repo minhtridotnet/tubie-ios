@@ -289,6 +289,7 @@ long long TBNumberFromText(NSString *text)
     if (self.title) d[@"title"] = self.title;
     if (self.channelId) d[@"channelId"] = self.channelId;
     if (self.channelName) d[@"channelName"] = self.channelName;
+    if (self.channelAvatarURL.length) d[@"channelAvatar"] = self.channelAvatarURL;
     if (self.thumbnailURL) d[@"thumbnail"] = self.thumbnailURL;
     if (self.lengthSeconds > 0) d[@"length"] = @(self.lengthSeconds);
     if (self.lengthText) d[@"lengthText"] = self.lengthText;
@@ -311,6 +312,7 @@ long long TBNumberFromText(NSString *text)
     v.title = TBStr(d[@"title"]);
     v.channelId = TBStr(d[@"channelId"]);
     v.channelName = TBStr(d[@"channelName"]);
+    v.channelAvatarURL = TBStr(d[@"channelAvatar"]);
     v.thumbnailURL = TBStr(d[@"thumbnail"]);
     v.lengthSeconds = TBDbl(d[@"length"]);
     v.lengthText = TBStr(d[@"lengthText"]);

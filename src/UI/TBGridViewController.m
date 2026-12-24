@@ -1,5 +1,6 @@
 #import "TBRefreshControl.h"
 #import "TBGridViewController.h"
+#import "TBLibrary.h"
 #import "TBCells.h"
 #import "TBNavigator.h"
 #import "TBTheme.h"
@@ -9,6 +10,11 @@
 #import "TBCommon.h"
 
 static NSString * const kFooterId = @"footer";
+static NSString * const TBGridAvatarReady = @"TBGridAvatarReady";
+
+// Home and History share these on the main thread, including the two-request limit.
+static NSCache *TBGridChannelImages;
+static NSMutableDictionary *TBGridAvatarRequests;
 
 @interface TBGridFooterView : PSUICollectionReusableView
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -49,6 +55,7 @@ static NSString * const kFooterId = @"footer";
 @property (nonatomic, strong) NSDate *loadedAt;
 @property (nonatomic) CGFloat headerHeight;
 @property (nonatomic) BOOL firstPageFailed;
+@property (nonatomic) BOOL avatarScanScheduled;
 @property (nonatomic, strong) id pressedItem;
 @end
 
@@ -119,6 +126,16 @@ static NSString * const kFooterId = @"footer";
     self.refreshControl = [[refreshClass alloc] init];
     [self.refreshControl addTarget:self action:@selector(pulled) forControlEvents:UIControlEventValueChanged];
     [self.collectionView addSubview:self.refreshControl];
+    if (self.loadsChannelAvatars && TBIsPad()) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            TBGridChannelImages = [[NSCache alloc] init];
+            TBGridChannelImages.countLimit = 200;
+            TBGridAvatarRequests = [NSMutableDictionary dictionary];
+        });
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(avatarReady:)
+            name:TBGridAvatarReady object:nil];
+    }
     if (self.refreshableShelves) {
         self.bottomRefresh = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:[[TBTheme shared] spinnerStyle]];
         self.bottomRefresh.hidesWhenStopped = YES;
@@ -167,10 +184,17 @@ static NSString * const kFooterId = @"footer";
     }
 }
 
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    [self scheduleAvatarScan];
+}
+
 - (void)viewWillLayoutSubviews
 {
     [super viewWillLayoutSubviews];
     [self layoutChrome];
+    [self scheduleAvatarScan];
 }
 
 - (void)layoutChrome
@@ -240,9 +264,24 @@ static NSString * const kFooterId = @"footer";
 
 #pragma mark - Loading
 
+- (void)endRefresh
+{
+    [self.refreshControl endRefreshing];
+    if (self.bottomRefreshInset) {
+        UIEdgeInsets inset = self.collectionView.contentInset;
+        inset.bottom -= self.bottomRefreshInset;
+        self.collectionView.contentInset = inset;
+        self.bottomRefreshInset = 0;
+        [self.bottomRefresh stopAnimating];
+    }
+}
+
 - (void)pulled
 {
-    if (self.fixedList && !self.refreshableShelves) { [self.refreshControl endRefreshing]; return; }
+    if ((self.fixedList && !self.refreshableShelves) || self.bottomRefreshInset) {
+        [self.refreshControl endRefreshing];
+        return;
+    }
     [self reload];
 }
 
@@ -257,6 +296,7 @@ static NSString * const kFooterId = @"footer";
 {
     _loader = [loader copy];
     [self.task cancel];
+    [self endRefresh];
     self.task = nil;
     self.loading = NO;
     self.firstPageFailed = NO;
@@ -273,7 +313,7 @@ static NSString * const kFooterId = @"footer";
 
 - (void)reload
 {
-    if (!self.loader) return;
+    if (!self.loader) { [self endRefresh]; return; }
     [self.task cancel];
     self.fixedList = NO;
     self.loading = YES;
@@ -284,10 +324,10 @@ static NSString * const kFooterId = @"footer";
     self.task = self.loader(nil, ^(NSArray *items, NSString *continuation, NSError *error) {
         TBGridViewController *s = weakSelf;
         if (!s) return;
-        s.loading = NO;
         s.task = nil;
         [s.spinner stopAnimating];
-        [s.refreshControl endRefreshing];
+        [s endRefresh];
+        s.loading = NO;
         if (error) {
             s.firstPageFailed = YES;
             if (!s.items.count) [s showMessage:error.localizedDescription retry:YES];
@@ -394,6 +434,16 @@ static NSString * const kFooterId = @"footer";
     return [NSString stringWithFormat:@"%p", item];
 }
 
+- (void)removeLoadedItem:(id)item
+{
+    TBShelf *shelf = [self plainShelf];
+    NSMutableArray *items = [shelf.items mutableCopy];
+    [items removeObjectIdenticalTo:item];
+    shelf.items = items;
+    [self.collectionView reloadData];
+    if (!items.count && !self.hasMore) [self showMessage:self.emptyText retry:NO];
+}
+
 - (void)replaceItems:(NSArray *)items
 {
     [self.task cancel];
@@ -402,7 +452,7 @@ static NSString * const kFooterId = @"footer";
     self.fixedList = YES;
     self.hasMore = NO;
     [self.spinner stopAnimating];
-    [self.refreshControl endRefreshing];
+    [self endRefresh];
     [self.sections removeAllObjects];
     [self plainShelf].items = items ?: @[];
     [self.collectionView reloadData];
@@ -417,14 +467,7 @@ static NSString * const kFooterId = @"footer";
     self.fixedList = YES;
     self.hasMore = NO;
     [self.spinner stopAnimating];
-    [self.refreshControl endRefreshing];
-    if (self.bottomRefreshInset) {
-        UIEdgeInsets inset = self.collectionView.contentInset;
-        inset.bottom -= self.bottomRefreshInset;
-        self.bottomRefreshInset = 0;
-        self.collectionView.contentInset = inset;
-        [self.bottomRefresh stopAnimating];
-    }
+    [self endRefresh];
     [self.sections setArray:shelves ?: @[]];
     [self.collectionView reloadData];
     [self showMessage:self.items.count ? nil : self.emptyText retry:NO];
@@ -550,7 +593,10 @@ static NSString * const kFooterId = @"footer";
     TBVideoCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:[TBVideoCell reuseIdentifier] forIndexPath:indexPath];
     [cell applyTheme];
     if ([item isKindOfClass:[TBPlaylist class]]) [cell configureWithPlaylist:item asCard:[self usesCards]];
-    else [cell configureWithVideo:item asCard:[self usesCards]];
+    else {
+        [cell configureWithVideo:item asCard:[self usesCards]];
+        [self scheduleAvatarScan];
+    }
     return cell;
 }
 
@@ -603,10 +649,77 @@ static NSString * const kFooterId = @"footer";
     [TBNavigator openItem:item from:self];
 }
 
+- (void)avatarReady:(NSNotification *)note
+{
+    [self scheduleAvatarScan];
+}
+
+- (void)scheduleAvatarScan
+{
+    if (!self.loadsChannelAvatars || !TBIsPad() || self.avatarScanScheduled || !self.isViewLoaded || !self.view.window || ![self usesCards]) return;
+    self.avatarScanScheduled = YES;
+    __weak TBGridViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        TBGridViewController *grid = weakSelf;
+        grid.avatarScanScheduled = NO;
+        [grid updateVisibleAvatars];
+    });
+}
+
+- (void)updateVisibleAvatars
+{
+    if (!self.view.window || ![self usesCards]) return;
+    NSArray *paths = [self.collectionView indexPathsForVisibleItems];
+    for (NSIndexPath *path in paths) {
+        id item = [self itemAt:path];
+        if (![item isKindOfClass:[TBVideo class]]) continue;
+        TBVideo *video = item;
+        if (video.channelAvatarURL.length && video.channelId.length)
+            [TBGridChannelImages setObject:video.channelAvatarURL forKey:video.channelId];
+    }
+    NSMutableDictionary *resolved = self.confirmsHistoryRemoval ? [NSMutableDictionary dictionary] : nil;
+    NSMutableArray *updatedVideos = resolved ? [NSMutableArray array] : nil;
+    for (NSIndexPath *path in paths) {
+        id item = [self itemAt:path];
+        if (![item isKindOfClass:[TBVideo class]]) continue;
+        TBVideo *video = item;
+        NSString *channelId = video.channelId;
+        if (video.channelAvatarURL.length || ![channelId hasPrefix:@"UC"] || channelId.length != 24) continue;
+        TBVideoCell *cell = (TBVideoCell *)[self.collectionView cellForItemAtIndexPath:path];
+        if (![cell isKindOfClass:[TBVideoCell class]]) continue;
+        id cached = [TBGridChannelImages objectForKey:channelId];
+        if ([cached isKindOfClass:[NSString class]]) {
+            if (resolved) {
+                resolved[channelId] = cached;
+                [updatedVideos addObject:video];
+            } else video.channelAvatarURL = cached;
+            [cell setChannelAvatar:cached];
+            continue;
+        }
+        if ([cached isKindOfClass:[NSDate class]]) {
+            if ([cached timeIntervalSinceNow] > 0) continue;
+            [TBGridChannelImages removeObjectForKey:channelId];
+        }
+        if (TBGridAvatarRequests[channelId] || TBGridAvatarRequests.count >= 2) continue;
+        TBHTTPTask *task = [TBInnertube channel:channelId params:nil completion:^(TBChannel *channel, NSArray *items, NSString *continuation, NSError *error) {
+            [TBGridAvatarRequests removeObjectForKey:channelId];
+            NSString *url = [channel.channelId isEqualToString:channelId] ? channel.avatarURL : nil;
+            if (url.length) [TBGridChannelImages setObject:url forKey:channelId];
+            else if (![TBGridChannelImages objectForKey:channelId])
+                [TBGridChannelImages setObject:[NSDate dateWithTimeIntervalSinceNow:60] forKey:channelId];
+            [[NSNotificationCenter defaultCenter] postNotificationName:TBGridAvatarReady object:nil];
+        }];
+        if (task) TBGridAvatarRequests[channelId] = task;
+    }
+    if (resolved.count) [[TBLibrary shared] cacheHistoryAvatars:resolved];
+    for (TBVideo *video in updatedVideos) video.channelAvatarURL = resolved[video.channelId];
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView
 {
+    [self scheduleAvatarScan];
     if ([self.refreshControl isKindOfClass:[TBRefreshControl class]]) [self.refreshControl trackScrollView:scrollView released:NO];
-    if (!self.hasMore || self.loading) return;
+    if (!self.hasMore || self.loading || self.bottomRefreshInset) return;
     CGFloat bottom = scrollView.contentOffset.y + scrollView.bounds.size.height;
     if (self.rowsPerPage) {
         if ((scrollView.dragging || scrollView.decelerating) && bottom > scrollView.contentSize.height - 80) [self loadMore];
@@ -620,6 +733,8 @@ static NSString * const kFooterId = @"footer";
     UIEdgeInsets inset = scrollView.contentInset;
     CGFloat bottom = MAX(-inset.top, scrollView.contentSize.height - scrollView.bounds.size.height + inset.bottom);
     if (scrollView.contentOffset.y < bottom + 60) return;
+    // Do not leave a second indicator running when a first-page request is already in flight.
+    if (self.loading && !self.hasMore) return;
     self.bottomRefreshInset = 44;
     self.bottomRefresh.center = CGPointMake(scrollView.bounds.size.width / 2, bottom + scrollView.bounds.size.height + 22);
     [scrollView bringSubviewToFront:self.bottomRefresh];

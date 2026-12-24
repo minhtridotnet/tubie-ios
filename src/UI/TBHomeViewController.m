@@ -15,9 +15,6 @@ static const NSUInteger TBHomeShelfLimit = 8;
 @property (nonatomic, strong) NSMutableArray *remoteShelfTitles;  // ordered list of remote shelf titles
 @property (nonatomic, strong) NSDate *loadedAt;
 @property (nonatomic) BOOL loading;
-@property (nonatomic, strong) NSCache *channelImages;
-@property (nonatomic, strong) NSMutableDictionary *avatarRequests;
-@property (nonatomic) BOOL avatarScanScheduled;
 @end
 
 @implementation TBHomeViewController
@@ -30,9 +27,7 @@ static const NSUInteger TBHomeShelfLimit = 8;
         self.refreshableShelves = YES;
         self.emptyText = L(@"Nothing could be loaded. Pull down to try again.");
         _tasks = [NSMutableArray array];
-        _channelImages = [[NSCache alloc] init];
-        _channelImages.countLimit = 200;
-        _avatarRequests = [NSMutableDictionary dictionary];
+        self.loadsChannelAvatars = YES;
         _fullShelves = [NSMutableDictionary dictionary];
         _remoteShelfTitles = [NSMutableArray array];
         __weak TBHomeViewController *weakSelf = self;
@@ -49,7 +44,6 @@ static const NSUInteger TBHomeShelfLimit = 8;
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     for (TBHTTPTask *t in _tasks) [t cancel];
-    for (TBHTTPTask *task in _avatarRequests.allValues) [task cancel];
 }
 
 - (void)viewDidLoad
@@ -67,77 +61,6 @@ static const NSUInteger TBHomeShelfLimit = 8;
     else [self refreshLocalShelves];
 }
 
-- (void)viewDidAppear:(BOOL)animated
-{
-    [super viewDidAppear:animated];
-    [self scheduleAvatarScan];
-}
-
-- (void)viewDidLayoutSubviews
-{
-    [super viewDidLayoutSubviews];
-    [self scheduleAvatarScan];
-}
-
-- (void)scrollViewDidScroll:(UIScrollView *)scrollView
-{
-    [super scrollViewDidScroll:scrollView];
-    [self scheduleAvatarScan];
-}
-
-- (void)scheduleAvatarScan
-{
-    if (!TBIsPad() || self.avatarScanScheduled || !self.view.window) return;
-    self.avatarScanScheduled = YES;
-    __weak TBHomeViewController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        TBHomeViewController *home = weakSelf;
-        home.avatarScanScheduled = NO;
-        [home updateVisibleAvatars];
-    });
-}
-
-- (void)updateVisibleAvatars
-{
-    if (!self.view.window) return;
-    NSArray *paths = [self.collectionView indexPathsForVisibleItems];
-    for (NSIndexPath *path in paths) {
-        id item = [self itemAt:path];
-        if (![item isKindOfClass:[TBVideo class]]) continue;
-        TBVideo *video = item;
-        if (video.channelAvatarURL.length && video.channelId.length)
-            [self.channelImages setObject:video.channelAvatarURL forKey:video.channelId];
-    }
-    for (NSIndexPath *path in paths) {
-        id item = [self itemAt:path];
-        if (![item isKindOfClass:[TBVideo class]]) continue;
-        TBVideo *video = item;
-        NSString *channelId = video.channelId;
-        if (video.channelAvatarURL.length || ![channelId hasPrefix:@"UC"] || channelId.length != 24) continue;
-        TBVideoCell *cell = (TBVideoCell *)[self.collectionView cellForItemAtIndexPath:path];
-        if (![cell isKindOfClass:[TBVideoCell class]]) continue;
-        NSString *url = [self.channelImages objectForKey:channelId];
-        if (url) {
-            if (url.length) {
-                video.channelAvatarURL = url;
-                [cell setChannelAvatar:url];
-            }
-            continue;
-        }
-        if (self.avatarRequests[channelId] || self.avatarRequests.count >= 2) continue;
-        __weak TBHomeViewController *weakSelf = self;
-        TBHTTPTask *task = [TBInnertube channel:channelId params:nil completion:^(TBChannel *channel, NSArray *items, NSString *continuation, NSError *error) {
-            TBHomeViewController *home = weakSelf;
-            if (!home) return;
-            [home.avatarRequests removeObjectForKey:channelId];
-            NSString *avatar = [channel.channelId isEqualToString:channelId] ? channel.avatarURL : nil;
-            [home.channelImages setObject:avatar ?: @"" forKey:channelId];
-            [home scheduleAvatarScan];
-        }];
-        if (task) self.avatarRequests[channelId] = task;
-    }
-}
-
 - (void)libraryChanged
 {
     if (self.isViewLoaded && self.view.window) [self refreshLocalShelves];
@@ -146,7 +69,6 @@ static const NSUInteger TBHomeShelfLimit = 8;
 - (void)accountChanged
 {
     self.loadedAt = nil;
-    [self.channelImages removeAllObjects];
     [self.fullShelves removeAllObjects];
     [self.remoteShelfTitles removeAllObjects];
     if (self.isViewLoaded && self.view.window) [self reload];
@@ -216,7 +138,6 @@ static const NSUInteger TBHomeShelfLimit = 8;
             [shelves addObject:display];
         }
         [s replaceShelves:shelves];
-        [s scheduleAvatarScan];
     };
     if (signedIn) {
         TBHTTPTask *recTask = [TBInnertube authenticatedShelvesOfPage:@"FEwhat_to_watch" completion:^(NSArray *recShelves, NSError *error) {
@@ -305,7 +226,6 @@ static const NSUInteger TBHomeShelfLimit = 8;
         [shelves addObject:display];
     }
     [self replaceShelves:shelves];
-    [self scheduleAvatarScan];
 }
 
 - (NSArray *)currentRemoteShelves

@@ -275,6 +275,20 @@ static const NSTimeInterval TBFeedCacheSeconds = 300;
     }
 }
 
+- (void)cacheHistoryAvatars:(NSDictionary *)byChannel
+{
+    if (!byChannel.count) return;
+    BOOL changed = NO;
+    for (TBVideo *video in self.historyList) {
+        if (video.channelAvatarURL.length || !video.channelId.length) continue;
+        NSString *url = byChannel[video.channelId];
+        if (!url.length) continue;
+        video.channelAvatarURL = url;
+        changed = YES;
+    }
+    if (changed) [self saveList:self.historyList as:@"history"];
+}
+
 - (void)addToHistory:(TBVideo *)video
 {
     if (!video.videoId.length || ![TBSettings keepHistory]) return;

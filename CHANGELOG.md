@@ -2,6 +2,9 @@
 
 ## 0.5.12 (25/12/2026)
 
+- Compact the Stats for Nerds overlay and let video gestures pass through the readout.
+- Restore History refresh gestures and channel avatars on iPad cards. Show missing subscriber counts in Now Playing.
+
 - Add Stats for Nerds to Playback settings with live connection speed, network activity and buffer graphs.
 - Show device details and the active log path in Diagnostics. Include playback context in failure and retry logs.
 - Smooth the mini-player expansion, redraw the replay icon and adjust the playback settings button.
