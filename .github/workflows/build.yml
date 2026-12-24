@@ -192,6 +192,14 @@ jobs:
               echo "stubbed $lib"
             fi
           done
+          # The iOS 9.3 SDK re-exports libunwind but may lack its arm64 export.
+          # Keep all existing exports, including ARMv7's separate SjLj ABI.
+          UNWIND="$SDK/usr/lib/system/libunwind.tbd"
+          test -f "$UNWIND"
+          if ! grep -Fwq '__Unwind_Resume' "$UNWIND"; then
+            sed -i '/^\.\.\.$/i\  - archs:           [ arm64 ]\n    symbols:         [ __Unwind_Resume ]' "$UNWIND"
+          fi
+          grep -Fw '__Unwind_Resume' "$UNWIND"
           ls "$SDK/usr/lib/system" | head -n 60
 
           # The packaged libsystem_c.tbd / libsystem_platform.tbd lack the plain libc string/memory

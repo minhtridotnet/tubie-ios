@@ -22,6 +22,10 @@ THEOS_DEVICE_USER ?= root
 include $(THEOS)/makefiles/common.mk
 
 ifneq ($(THEOS_PACKAGE_SCHEME),rootless)
+# The legacy cross-toolchain lacks the arm64 128-bit division helper.
+# Use Mbed TLS's portable limb division for this slice only.
+arm64_CFLAGS += -DMBEDTLS_NO_UDBL_DIVISION
+
 # NSObject moved between CoreFoundation and libobjc. Let dyld resolve only
 # these two symbols by name, leaving the other imports tied to their libraries.
 IOS5_LINK_DIR := $(THEOS_PROJECT_DIR)/.theos/ios5-link
