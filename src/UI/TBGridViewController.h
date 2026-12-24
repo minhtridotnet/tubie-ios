@@ -31,6 +31,8 @@ typedef TBHTTPTask *(^TBGridLoader)(NSString *continuation, TBItemsCompletion co
 @property (nonatomic, strong) UIView *headerView;
 - (void)setHeaderHeight:(CGFloat)height;
 
+- (id)itemAt:(NSIndexPath *)indexPath;
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView;
 - (void)reload;                                                // from the first page
 - (void)beginPagedItems:(NSArray *)items continuation:(NSString *)continuation rowsPerPage:(NSUInteger)rows;
 @property (nonatomic) BOOL allowsRepeatedItems;

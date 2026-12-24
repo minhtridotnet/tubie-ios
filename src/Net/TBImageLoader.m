@@ -314,7 +314,7 @@ static NSString *TBAvatarURLAtSize(NSString *url, NSInteger size)
     if (![suffix hasPrefix:@"s"]) return url;
     NSScanner *scanner = [NSScanner scannerWithString:[suffix substringFromIndex:1]];
     NSInteger original = 0;
-    if (![scanner scanInteger:&original] || original <= size || original <= 0) return url;
+    if (![scanner scanInteger:&original] || original == size || original <= 0 || size <= 0) return url;
     NSString *tail = [[suffix substringFromIndex:1] substringFromIndex:scanner.scanLocation];
     if (tail.length && ![tail hasPrefix:@"-"]) return url;
     return [NSString stringWithFormat:@"%@s%ld%@", [url substringToIndex:options.location + 1], (long)size, tail];
@@ -688,6 +688,10 @@ static NSString *TBAvatarURLAtSize(NSString *url, NSInteger size)
         self.token = nil;
     }
     if (!url.length) { url = fallback; fallback = nil; }
+    if (self.channelArtwork && url.length && self.maxPixels <= 160 && !fallback) {
+        NSString *sized = TBAvatarURLAtSize(url, (NSInteger)self.maxPixels);
+        if (![sized isEqualToString:url]) { fallback = url; url = sized; }
+    }
     if ([fallback isEqualToString:url]) fallback = nil;
     self.imageURL = url;
     if (!url.length) {
@@ -698,14 +702,16 @@ static NSString *TBAvatarURLAtSize(NSString *url, NSInteger size)
     __weak TBImageView *weakSelf = self;
     NSString *expected = [url copy];
     __block BOOL answered = NO;
-    id token = [loader loadImage:url maxPixels:self.maxPixels completion:^(UIImage *image) {
+    void (^completion)(UIImage *) = ^(UIImage *image) {
         answered = YES;
         TBImageView *view = weakSelf;
         if (!view || ![view.imageURL isEqualToString:expected]) return;
         view.token = nil;
         if (image) view.image = image;
-        else if (fallback.length) [view setImageURL:fallback fallback:nil placeholder:placeholder];
-    }];
+        else if (fallback.length) [view setImageURL:fallback fallback:view.channelArtwork ? fallback : nil placeholder:placeholder];
+    };
+    id token = self.channelArtwork ? [loader loadArtwork:url maxPixels:self.maxPixels completion:completion] :
+        [loader loadImage:url maxPixels:self.maxPixels completion:completion];
     if (!answered) self.token = token;
 }
 

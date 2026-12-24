@@ -54,7 +54,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     TBWatchSectionCount,
 };
 
-// A pushed list of a video's chapters; tapping one seeks the player and closes the list
+// A chapter list in the same clipped area as comments.
 @interface TBChapterListViewController : UITableViewController
 @property (nonatomic, strong) NSArray *chapters;    // TBChapter
 @property (nonatomic) NSInteger currentIndex;
@@ -288,6 +288,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL commentsExpanded;
 @property (nonatomic, strong) TBCommentsViewController *commentsPanel;
 @property (nonatomic, strong) UIView *commentsContainer;
+@property (nonatomic, strong) UIView *panelContent;
+@property (nonatomic, strong) TBChapterListViewController *chaptersPanel;
+@property (nonatomic, strong) UIView *chaptersHeader;
+@property (nonatomic) NSUInteger panelTransition;
 @property (nonatomic) NSUInteger captionGeneration;
 @property (nonatomic) double pendingSeek;
 @property (nonatomic) NSInteger automaticReloads;
@@ -314,6 +318,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) BOOL completingMinimizeDrag;
 @property (nonatomic, strong) UIImageView *minimizeBackdrop;
 @property (nonatomic, strong) UIView *minimizeBar;
+@property (nonatomic, strong) UIView *minimizeSurface;
 @property (nonatomic) CGRect minimizeStartFrame;
 @property (nonatomic) CGRect minimizeTargetFrame;
 @property (nonatomic) BOOL minimizeControlsVisible;
@@ -471,7 +476,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [super viewDidAppear:animated];
     [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     [self becomeFirstResponder];
-    [self restoreVideoSurface];
+    if (!self.sessionToAdopt) [self restoreVideoSurface];
     [self.playerView startVolumeObservation];
     if (self.sessionToAdopt && !self.expandingSession) {
         self.expandingSession = YES;
@@ -505,13 +510,14 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 {
     [super viewWillDisappear:animated];
     self.watchVisible = NO;
+    [self resetPanelTransition];
     [self.commentsPanel hideInlinePanel];
     self.commentsContainer.hidden = YES;
     [self cancelAutoplay];
     [self.playerView stopVolumeObservation];
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationNone];
     [[UIApplication sharedApplication] setStatusBarStyle:[[TBTheme shared] statusBarStyle] animated:animated];
-    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    [TBUtils setScreenAwake:NO];
     [self resignFirstResponder];
 }
 
@@ -523,6 +529,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)willAnimateRotationToInterfaceOrientation:(UIInterfaceOrientation)orientation duration:(NSTimeInterval)duration
 {
     [super willAnimateRotationToInterfaceOrientation:orientation duration:duration];
+    [self resetPanelTransition];
     [self cancelAutoplay];
     if (self.minimizeDragging && !self.completingMinimizeDrag) [self resetMinimizeDrag];
     [self updateStatusBar];
@@ -584,14 +591,18 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.frame = playerFrame;
     self.playerView.topInset = fills ? statusBar : 0;
     self.tableView.frame = CGRectMake(0, CGRectGetMaxY(playerFrame), leftWidth, MAX(0, b.size.height - CGRectGetMaxY(playerFrame)));
-    self.tableView.hidden = fills || (self.commentsExpanded && self.commentsContainer.userInteractionEnabled);
+    self.tableView.hidden = fills || (self.commentsExpanded && self.panelContent.userInteractionEnabled);
     if (self.commentsContainer) {
         self.commentsContainer.frame = self.tableView.frame;
         CGRect room = self.commentsContainer.bounds;
-        self.commentsPanel.inlineNavigationView.frame = CGRectMake(0, 0, room.size.width, 40);
-        self.commentsPanel.view.frame = CGRectMake(0, 40, room.size.width, MAX(0, room.size.height - 40));
+        self.panelContent.bounds = room;
+        self.panelContent.center = CGPointMake(CGRectGetMidX(room), CGRectGetMidY(room));
+        UIView *header = self.chaptersHeader ?: self.commentsPanel.inlineNavigationView;
+        UIView *content = self.chaptersPanel ? self.chaptersPanel.view : self.commentsPanel.view;
+        header.frame = CGRectMake(0, 0, room.size.width, 40);
+        content.frame = CGRectMake(0, 40, room.size.width, MAX(0, room.size.height - 40));
         BOOL visible = self.commentsExpanded && !fills && self.watchVisible;
-        if (self.commentsContainer.userInteractionEnabled && visible != !self.commentsContainer.hidden) {
+        if (self.panelContent.userInteractionEnabled && visible != !self.commentsContainer.hidden) {
             self.commentsContainer.hidden = !visible;
             if (visible) [self.commentsPanel showInlinePanel];
             else [self.commentsPanel hideInlinePanel];
@@ -619,10 +630,37 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.skipLabel.frame = CGRectMake(pf.size.width - safe.right - 12 - 190, pf.origin.y + self.playerView.topInset + 50, 190, 24);
 }
 
+- (void)installPanel:(UIViewController *)controller header:(UIView *)header
+{
+    self.commentsContainer = [[UIView alloc] initWithFrame:self.tableView.frame];
+    self.commentsContainer.clipsToBounds = YES;
+    self.commentsContainer.hidden = YES;
+    self.panelContent = [[UIView alloc] initWithFrame:self.commentsContainer.bounds];
+    self.panelContent.backgroundColor = [[TBTheme shared] cardColor];
+    [self.commentsContainer addSubview:self.panelContent];
+    [self addChildViewController:controller];
+    [self.panelContent addSubview:controller.view];
+    [self.panelContent addSubview:header];
+    [self.view insertSubview:self.commentsContainer aboveSubview:self.tableView];
+    [controller didMoveToParentViewController:self];
+}
+
+- (void)resetPanelTransition
+{
+    if (!self.panelContent) return;
+    self.panelTransition++;
+    [self.panelContent.layer removeAllAnimations];
+    self.panelContent.transform = CGAffineTransformIdentity;
+    self.panelContent.userInteractionEnabled = self.tableView.userInteractionEnabled = YES;
+    [self.commentsPanel resetReplyTransition];
+    [self.view setNeedsLayout];
+}
+
 - (void)animateCommentsVisible:(BOOL)visible
 {
-    UIView *panel = self.commentsContainer;
+    UIView *panel = self.panelContent;
     if (!panel) return;
+    NSUInteger transition = ++self.panelTransition;
     self.commentsExpanded = visible;
     if (visible) {
         [self.view setNeedsLayout];
@@ -632,28 +670,37 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     panel.userInteractionEnabled = self.tableView.userInteractionEnabled = NO;
     CGAffineTransform down = CGAffineTransformMakeTranslation(0, panel.bounds.size.height);
     if (visible) panel.transform = down;
-    [UIView animateWithDuration:0.25 animations:^{
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         panel.transform = visible ? CGAffineTransformIdentity : down;
     } completion:^(BOOL finished) {
-        if (panel != self.commentsContainer) return;
+        if (transition != self.panelTransition || panel != self.panelContent) return;
+        if (!visible) {
+            self.commentsContainer.hidden = YES;
+            [self.commentsPanel hideInlinePanel];
+        }
         panel.transform = CGAffineTransformIdentity;
         panel.userInteractionEnabled = self.tableView.userInteractionEnabled = YES;
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
+        if (!visible && self.chaptersPanel) [self detachCommentsPanel];
     }];
 }
 
 - (void)detachCommentsPanel
 {
-    self.tableView.userInteractionEnabled = YES;
-    if (!self.commentsPanel) return;
+    UIViewController *controller = self.chaptersPanel ? (UIViewController *)self.chaptersPanel : self.commentsPanel;
+    if (!controller) return;
+    [self resetPanelTransition];
     [self.commentsPanel hideInlinePanel];
-    [self.commentsPanel willMoveToParentViewController:nil];
+    [controller willMoveToParentViewController:nil];
     [self.commentsContainer removeFromSuperview];
+    [controller.view removeFromSuperview];
+    [controller removeFromParentViewController];
     self.commentsContainer = nil;
-    [self.commentsPanel.view removeFromSuperview];
-    [self.commentsPanel removeFromParentViewController];
+    self.panelContent = nil;
     self.commentsPanel = nil;
+    self.chaptersPanel = nil;
+    self.chaptersHeader = nil;
     self.commentsExpanded = NO;
     self.tableView.hidden = [self videoFillsScreen];
 }
@@ -686,15 +733,18 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)restoreVideoSurface
 {
-    if (self.inBackground || !self.isViewLoaded || !self.view.window) return;
+    if (self.inBackground || self.minimizeDragging || self.sessionToAdopt || !self.isViewLoaded || !self.view.window) return;
     // Foreground/rotation may recreate the render surface while the audio session keeps playing.
     if (self.playerView.player != self.player) self.playerView.player=self.player;
-    [self.playerView setNeedsLayout];[self updateIdleTimer];
+    [self.playerView setNeedsLayout];
+    [self updateIdleTimer];
 }
 
 - (void)updateIdleTimer
 {
-    [UIApplication sharedApplication].idleTimerDisabled = self.wantsToPlay && !self.ended && [TBSettings keepScreenOn];
+    BOOL active = self.watchVisible && !self.inBackground && self.wantsToPlay && !self.ended &&
+        self.itemReady && self.player.rate > 0 && !self.playerView.retryHandler;
+    [TBUtils setScreenAwake:active && [TBSettings keepScreenOn]];
 }
 
 #pragma mark - Loading
@@ -784,7 +834,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             [s updateRelatedFooter];
         }
         s.info = info;
+        [[TBLibrary shared] fillCachedVideoDates:info.related];
         s.relatedVisible = s.playbackSession.relatedVisible;
+        if (info.dateText.length && !s.video.publishedAt && !s.video.publishedText.length) s.video.publishedText = info.dateText;
         if (info.title.length && !s.video.title.length) { s.video.title = info.title; s.playerView.title = info.title; }
         [s refreshWatchChannel];
         [[TBLibrary shared] updateDetailsOf:s.video];
@@ -933,6 +985,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         BOOL wasLive = s.video.isLive;
         TBPlayerInfo *info = source.info;
         if (info.title.length) { s.video.title = info.title; s.playerView.title = info.title; }
+        if (info.publishDate.length && !s.video.publishedAt) s.video.publishedText = info.publishDate;
         [s refreshWatchChannel];
         if (info.lengthSeconds > 0) {
             s.video.lengthSeconds = info.lengthSeconds;
@@ -1107,6 +1160,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)resumePlayback
 {
     if (!self.wantsToPlay || self.loopingSeek) return;
+    if (self.playbackSession.restartStarted && (self.player.rate > 0 || ![self.playbackSession canResumeRestart])) return;
     float rate = self.itemReady ? [self effectiveRate] : 1.0f;
     if (fabsf(rate - 1.0f) > 0.01f || fabsf(self.player.rate - 1.0f) > 0.01f) self.player.rate = rate;
     else [self.player play];
@@ -1337,6 +1391,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.tickTimer invalidate]; self.tickTimer = nil;
     [self rememberPosition];
     [self.player pause];
+    [self updateIdleTimer];
     [self detachItem];
     self.playerView.player = nil;
     self.player = nil;
@@ -1406,6 +1461,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     TBPlaybackSession *session = self.playbackSession;
     session.player = self.player;
     session.wantsToPlay = self.wantsToPlay;
+    session.speedMP4 = self.speedMP4;
+    session.source = self.source;
     self.ended = NO;
     self.loopingSeek = YES;
     self.pendingSeek = -1;
@@ -1442,7 +1499,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     session.rebuiltForRestart = YES;
     session.restartStarted = [NSDate timeIntervalSinceReferenceDate];
-    self.pendingSeek = 0;
+    self.pendingSeek = -1;
     [self playSource];
 }
 
@@ -1671,6 +1728,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             [known addObject:key];
             [all addObject:item];
         }
+        [[TBLibrary shared] fillCachedVideoDates:items];
         info.related = all;
         info.relatedContinuation = [next isEqualToString:token] ? nil : next;
         s.relatedVisible = MIN(all.count, s.relatedVisible + 10);
@@ -1923,18 +1981,48 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     return index;
 }
 
+- (void)closeChapters
+{
+    [self animateCommentsVisible:NO];
+}
+
 - (void)openChapters
 {
     if (!self.chapters.count) return;
+    [self detachCommentsPanel];
     TBChapterListViewController *list = [[TBChapterListViewController alloc] initWithChapters:self.chapters currentIndex:[self currentChapterIndex]];
     __weak TBWatchViewController *weakSelf = self;
     list.onSelect = ^(TBChapter *chapter) {
         TBWatchViewController *s = weakSelf;
         [s seekToSeconds:chapter.start];
         [s.playerView showControlsBriefly];
-        [s dismissViewControllerAnimated:YES completion:nil];
+        [s closeChapters];
     };
-    [TBNavigator showPage:list from:self];
+    self.chaptersPanel = list;
+    TBTheme *theme = [TBTheme shared];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 40)];
+    header.backgroundColor = [theme cardColor];
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeCustom];
+    back.frame = CGRectMake(8, 0, 100, 40);
+    back.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    back.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [back setTitle:L(@"Back") forState:UIControlStateNormal];
+    [back setTitleColor:[theme linkColor] forState:UIControlStateNormal];
+    [back addTarget:self action:@selector(closeChapters) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:back];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(108, 0, MAX(0, header.bounds.size.width - 216), 40)];
+    title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    title.backgroundColor = [UIColor clearColor];
+    title.text = L(@"Chapters");
+    title.textColor = [theme primaryTextColor];
+    title.font = [UIFont boldSystemFontOfSize:14];
+    title.textAlignment = UITextAlignmentCenter;
+    [header addSubview:title];
+    self.chaptersHeader = header;
+    [self installPanel:list header:header];
+    [self animateCommentsVisible:YES];
+    if (list.currentIndex >= 0 && (NSUInteger)list.currentIndex < list.chapters.count)
+        [list.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:list.currentIndex inSection:0] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
 }
 
 #pragma mark - Mini player
@@ -2070,7 +2158,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     session.manualMP4 = self.manualMP4;
     // Transfer the original player-backed view, keeping its AVPlayerLayer.player unchanged.
     [self detachItem];
-    session.videoSurface = [self.playerView takeVideoSurface];
+    session.videoSurface = self.minimizeSurface ?: [self.playerView takeVideoSurface];
+    self.minimizeSurface = nil;
     [TBMiniPlayer shared].onExpand = ^BOOL(TBPlaybackSession *s) {
         UIViewController *presenter = [TBNavigator presenterFrom:nil];
         if (!presenter || !presenter.view.window || presenter.isBeingPresented || presenter.isBeingDismissed || presenter.presentedViewController) return NO;
@@ -2106,11 +2195,12 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)beginMinimizeDrag
 {
+    [self resetPanelTransition];
     self.minimizeDragging = YES;
     self.minimizeStartFrame = self.playerView.frame;
     self.minimizeTargetFrame = [[TBMiniPlayer shared] videoRectInView:self.view];
     self.minimizeControlsVisible = self.playerView.controlsVisible;
-    [self.playerView showControls:NO animated:YES];
+    [self.playerView showControls:NO animated:NO];
     UIView *under = self.presentingViewController.view;
     if (under.bounds.size.width > 0 && under.bounds.size.height > 0) {
         UIGraphicsBeginImageContextWithOptions(under.bounds.size, YES, [UIScreen mainScreen].scale);
@@ -2136,7 +2226,13 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     self.minimizeBar = [[TBMiniPlayer shared] barPreviewInView:self.view title:self.video.title playing:self.wantsToPlay replay:self.ended];
     self.minimizeBar.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height - CGRectGetMinY(self.minimizeBar.frame));
-    [self.view insertSubview:self.minimizeBar belowSubview:self.playerView];
+    [self.view insertSubview:self.minimizeBar aboveSubview:self.playerView];
+    self.minimizeSurface = [self.playerView takeVideoSurface];
+    self.playerView.backgroundColor = [UIColor clearColor];
+    if (self.minimizeSurface) {
+        [self.view insertSubview:self.minimizeSurface aboveSubview:self.minimizeBar];
+        self.minimizeSurface.frame = self.minimizeStartFrame;
+    }
     self.captionLabel.alpha = 0;
     self.skipLabel.alpha = 0;
 }
@@ -2147,14 +2243,13 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     CGFloat progress = MAX(0, MIN(1, distance / range));
     CGRect start = self.minimizeStartFrame, end = self.minimizeTargetFrame;
     self.minimizeBar.transform = CGAffineTransformMakeTranslation(0, (self.view.bounds.size.height - end.origin.y) * (1 - progress));
-    self.playerView.frame = CGRectMake(start.origin.x + (end.origin.x - start.origin.x) * progress,
+    self.minimizeSurface.frame = CGRectMake(start.origin.x + (end.origin.x - start.origin.x) * progress,
         start.origin.y + (end.origin.y - start.origin.y) * progress,
         start.size.width + (end.size.width - start.size.width) * progress,
         start.size.height + (end.size.height - start.size.height) * progress);
-    [self.playerView layoutIfNeeded];
     self.tableView.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height * progress);
     self.relatedTable.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height * progress);
-    self.commentsContainer.transform = self.tableView.transform;
+    self.panelContent.transform = CGAffineTransformMakeTranslation(0, self.commentsContainer.bounds.size.height * progress);
     self.commentsContainer.alpha = 1 - progress;
     self.tableView.alpha = 1 - progress;
     self.relatedTable.alpha = 1 - progress;
@@ -2165,18 +2260,20 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (!self.minimizeDragging) return;
     self.completingMinimizeDrag = NO;
     [UIView animateWithDuration:0.2 animations:^{
-        self.playerView.frame = self.minimizeStartFrame;
+        self.minimizeSurface.frame = self.minimizeStartFrame;
         self.minimizeBar.transform = CGAffineTransformMakeTranslation(0, self.view.bounds.size.height - self.minimizeTargetFrame.origin.y);
-        [self.playerView layoutIfNeeded];
         self.tableView.transform = CGAffineTransformIdentity;
         self.relatedTable.transform = CGAffineTransformIdentity;
         self.tableView.alpha = 1;
         self.relatedTable.alpha = 1;
-        self.commentsContainer.transform = CGAffineTransformIdentity;
+        self.panelContent.transform = CGAffineTransformIdentity;
         self.commentsContainer.alpha = 1;
         self.captionLabel.alpha = 1;
         self.skipLabel.alpha = 1;
     } completion:^(BOOL finished) {
+        if (self.minimizeSurface) [self.playerView adoptVideoSurface:self.minimizeSurface player:self.player];
+        self.minimizeSurface = nil;
+        self.playerView.backgroundColor = [UIColor blackColor];
         [self.minimizeBar removeFromSuperview];
         self.minimizeBar = nil;
         [self.minimizeBackdrop removeFromSuperview];
@@ -2194,7 +2291,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     TBPlaybackSession *session = self.playbackSession;
     self.completingMinimizeDrag = YES;
     self.view.userInteractionEnabled = NO;
-    [UIView animateWithDuration:0.24 animations:^{
+    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         [self updateMinimizeDrag:self.view.bounds.size.height];
     } completion:^(BOOL finished) {
         self.view.userInteractionEnabled = YES;
@@ -2259,16 +2356,16 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         return;
     }
     TBCaptionTrack *track = [TBCaptions preferredTrackIn:self.source.info.captionTracks];
-    [self applyCaptionTrack:track notify:track != nil && !self.suppressCaptionNotice];
+    [self applyCaptionTrack:track];
 }
 
 - (void)selectCaptionTrack:(TBCaptionTrack *)track
 {
     self.suppressCaptionNotice = NO;
-    [self applyCaptionTrack:track notify:YES];
+    [self applyCaptionTrack:track];
 }
 
-- (void)applyCaptionTrack:(TBCaptionTrack *)track notify:(BOOL)notify
+- (void)applyCaptionTrack:(TBCaptionTrack *)track
 {
     NSUInteger generation = ++self.captionGeneration;
     [self.captionsInfoTask cancel];
@@ -2278,10 +2375,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.captionTrack = track;
     self.captionCues = nil;
     self.captionLabel.hidden = YES;
-    if (!track) {
-        if (notify) [self.playerView showNotice:L(@"Captions off")];
-        return;
-    }
+    if (!track) return;
     NSString *videoId = self.video.videoId;
     __weak TBWatchViewController *weakSelf = self;
     self.captionsTask = [TBCaptions loadTrack:track completion:^(NSArray *cues, NSError *error) {
@@ -2295,7 +2389,6 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             return;
         }
         s.captionCues = cues;
-        if (notify) [s.playerView showNotice:[NSString stringWithFormat:L(@"Captions: %@"), track.name ?: track.languageCode ?: L(@"On")]];
     }];
 }
 
@@ -2312,7 +2405,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             [self recoverRestart];
             return;
         }
-        if (self.playbackSession.restartStarted) return;
+        if (self.playbackSession.restartStarted) {
+            if (self.player.rate == 0 && self.itemReady) [self resumePlayback];
+            return;
+        }
         [self.playerView setBuffering:NO];
     }
 #pragma clang diagnostic push
@@ -2325,7 +2421,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (!self.inBackground && self.view.window) {
         [self updateIdleTimer];
         if (self.wantsToPlay && self.itemReady && !self.ended) {
-            if (self.player && self.playerView.player != self.player) self.playerView.player = self.player;
+            if (!self.minimizeDragging && self.player && self.playerView.player != self.player) self.playerView.player = self.player;
             for (AVPlayerItemTrack *t in self.item.tracks) {
                 if ([t.assetTrack.mediaType isEqualToString:AVMediaTypeVideo] && !t.enabled) t.enabled = YES;
             }
@@ -2430,6 +2526,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     [self.playerView stopVolumeObservation];
     [self resetRateProbe];
     self.inBackground = YES;
+    [self updateIdleTimer];
     if (self.wantsToPlay && [TBSettings backgroundAudio] && !self.ended) {
         // without a picture to draw the sound goes on; with the layer attached iOS pauses the player
         self.playerView.player = nil;
@@ -2724,6 +2821,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 
 - (void)playerViewDidTapFullscreen:(TBPlayerView *)view
 {
+    [self resetPanelTransition];
     BOOL exiting = [self videoFillsScreen];
     UIInterfaceOrientation orientation = self.interfaceOrientation;
     self.fullscreen = !exiting;
@@ -3056,7 +3154,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             avatar.contentMode = UIViewContentModeScaleAspectFill;
             avatar.clipsToBounds = YES;
             avatar.layer.cornerRadius = 20;
-            avatar.maxPixels = 120;
+            avatar.channelArtwork = YES;
+            avatar.maxPixels = 88;
             [avatar setImageURL:self.info.channel.avatarURL ?: self.video.channelAvatarURL placeholder:[t avatarPlaceholderWithSize:40]];
             cell.imageView.image = [t avatarPlaceholderWithSize:40];   // (reserves the room; the real picture sits on top)
             [cell.contentView addSubview:avatar];
@@ -3181,14 +3280,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                         [s animateCommentsVisible:NO];
                     };
                     self.commentsPanel = comments;
-                    self.commentsContainer = [[UIView alloc] initWithFrame:self.tableView.frame];
-                    self.commentsContainer.clipsToBounds = YES;
-                    self.commentsContainer.hidden = YES;
-                    [self addChildViewController:comments];
-                    [self.commentsContainer addSubview:comments.view];
-                    [self.commentsContainer addSubview:comments.inlineNavigationView];
-                    [self.view insertSubview:self.commentsContainer aboveSubview:self.tableView];
-                    [comments didMoveToParentViewController:self];
+                    [self installPanel:comments header:comments.inlineNavigationView];
                 }
             }
             [self animateCommentsVisible:self.commentsExpanded];

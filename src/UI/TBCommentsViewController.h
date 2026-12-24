@@ -16,4 +16,5 @@
 @property (nonatomic, copy) dispatch_block_t closeInlinePanel;
 - (void)showInlinePanel;
 - (void)hideInlinePanel;
+- (void)resetReplyTransition;
 @end

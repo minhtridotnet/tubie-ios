@@ -440,3 +440,9 @@
 "Remove from recent searches?" = "Odstranit z nedávných hledání?";
 "Remove from watch history?" = "Odstranit z historie sledování?";
 "Clear watch history?" = "Vymazat historii sledování?";
+"Confirm" = "Potvrdit";
+"Clear recent search history?" = "Vymazat historii nedávných hledání?";
+"Clear watch history" = "Vymazat historii sledování";
+"No history to delete" = "Žádná historie k odstranění";
+"Deletion complete" = "Odstranění dokončeno";
+"Removed locally. Account deletion failed." = "Místní záznam byl odstraněn. Odstranění z účtu selhalo.";

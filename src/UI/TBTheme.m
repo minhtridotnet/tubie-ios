@@ -626,22 +626,35 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
     }];
 }
 
+- (UIImage *)viewCountIcon
+{
+    return [self cachedImage:self.dark ? @"views-dark" : @"views-light" builder:^UIImage *{
+        return TBDrawImage(CGSizeMake(8, 9), ^(CGContextRef ctx) {
+            UIBezierPath *triangle = [UIBezierPath bezierPath];
+            [triangle moveToPoint:CGPointMake(0, 0)];
+            [triangle addLineToPoint:CGPointMake(8, 4.5)];
+            [triangle addLineToPoint:CGPointMake(0, 9)];
+            [triangle closePath];
+            [[self secondaryTextColor] setFill];
+            [triangle fill];
+        });
+    }];
+}
+
 - (UIImage *)replayIcon
 {
     return [self cachedImage:@"replay" builder:^UIImage *{
         return TBDrawImage(CGSizeMake(30, 30), ^(CGContextRef ctx) {
-            UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:CGPointMake(15, 15) radius:10 startAngle:-M_PI_2 endAngle:M_PI * 1.22 clockwise:YES];
-            arc.lineWidth = 3;
-            arc.lineCapStyle = kCGLineCapRound;
-            [[UIColor whiteColor] setStroke];
-            [arc stroke];
-            UIBezierPath *head = [UIBezierPath bezierPath];
-            [head moveToPoint:CGPointMake(14, 0)];
-            [head addLineToPoint:CGPointMake(21, 5)];
-            [head addLineToPoint:CGPointMake(14, 10)];
-            [head closePath];
+            CGPoint center = CGPointMake(15, 15);
+            UIBezierPath *arrow = [UIBezierPath bezierPath];
+            [arrow addArcWithCenter:center radius:11.5 startAngle:-M_PI_2 endAngle:M_PI * 1.23 clockwise:YES];
+            [arrow addArcWithCenter:center radius:8.5 startAngle:M_PI * 1.23 endAngle:-M_PI_2 clockwise:NO];
+            [arrow addLineToPoint:CGPointMake(15, 10)];
+            [arrow addLineToPoint:CGPointMake(22, 5)];
+            [arrow addLineToPoint:CGPointMake(15, 0)];
+            [arrow closePath];
             [[UIColor whiteColor] setFill];
-            [head fill];
+            [arrow fill];
         });
     }];
 }

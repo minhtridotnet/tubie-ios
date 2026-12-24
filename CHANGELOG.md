@@ -2,6 +2,10 @@
 
 ## 0.5.11 (24/12/2026)
 
+- Fix the iOS 5.1.1 launch crash in Foundation collection lookups and allow paused devices to sleep.
+- Refine mini-player transitions, progress indicators, zoom, caption notices and loop restarts.
+- Add inline chapters, improve comments navigation, channel artwork and Up Next metadata.
+- Separate search and watch history deletion in Settings.
 - Fix replay, looping, pause responsiveness and mini-player loading indicators.
 - Improve player transitions, controls, chapter labels, SponsorBlock markers and original audio selection.
 - Refine Up Next, comments, Home refresh, history confirmations and language selection.

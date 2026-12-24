@@ -108,6 +108,26 @@ static BOOL TBLooksLikeVideoId(NSString *s)
     return s.length == 11;
 }
 
+static void TBReadVideoMetadata(TBVideo *video, NSString *text)
+{
+    if (!text.length) return;
+    NSArray *parts = [text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"·•"]];
+    for (NSString *part in parts) {
+        NSString *value = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!value.length) continue;
+        NSString *lower = value.lowercaseString;
+        BOOL watching = [lower rangeOfString:@"watching"].location != NSNotFound ||
+            [lower rangeOfString:@"sleduj"].location != NSNotFound || [lower rangeOfString:@"đang xem"].location != NSNotFound;
+        BOOL views = [lower rangeOfString:@"view"].location != NSNotFound ||
+            [lower rangeOfString:@"zhlédnut"].location != NSNotFound || [lower rangeOfString:@"lượt xem"].location != NSNotFound;
+        if (watching) { video.isLive = YES; video.viewsText = value; }
+        else if (views && !video.viewsText.length) video.viewsText = value;
+        else if (!views && !video.publishedText.length && [value rangeOfString:@":"].location == NSNotFound &&
+                 [value rangeOfCharacterFromSet:[NSCharacterSet decimalDigitCharacterSet]].location != NSNotFound)
+            video.publishedText = value;
+    }
+}
+
 static TBVideo *TBVideoFromRenderer(NSDictionary *r)
 {
     NSString *videoId = TBStr(r[@"videoId"]);
@@ -122,25 +142,25 @@ static TBVideo *TBVideoFromRenderer(NSDictionary *r)
     }
     v.lengthSeconds = TBInt(r[@"lengthSeconds"]) > 0 ? TBInt(r[@"lengthSeconds"]) : TBSecondsFromLengthText(v.lengthText);
     v.viewsText = TBText(r[@"shortViewCountText"]) ?: TBText(r[@"viewCountText"]);
+    if (v.viewsText.length && [v.viewsText rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"·•"]].length) {
+        NSString *combined = v.viewsText;
+        v.viewsText = nil;
+        TBReadVideoMetadata(v, combined);
+    }
     v.viewCount = TBNumberFromText(TBText(r[@"viewCountText"]) ?: v.viewsText);
-    v.publishedText = TBText(r[@"publishedTimeText"]);
+    if (!v.publishedText.length) v.publishedText = TBText(r[@"publishedTimeText"]) ?: TBText(r[@"publishedText"]) ?: TBText(r[@"dateText"]);
     NSDictionary *owner = TBDict(r[@"ownerText"]) ?: (TBDict(r[@"shortBylineText"]) ?: TBDict(r[@"longBylineText"]));
     v.channelName = TBText(owner);
     v.channelId = TBBrowseIdIn(owner);
-    v.channelAvatarURL = TBThumbnailURL(TBFindFirst(r[@"channelThumbnailSupportedRenderers"], @"thumbnail") ?: r[@"channelThumbnail"]);
+    v.channelAvatarURL = TBArtworkURL(TBFindFirst(r[@"channelThumbnailSupportedRenderers"], @"thumbnail") ?: r[@"channelThumbnail"], 88);
     v.descriptionSnippet = TBText(r[@"descriptionSnippet"]);
     if (!v.descriptionSnippet.length) {
         NSArray *snippets = TBArr(r[@"detailedMetadataSnippets"]);
         if (snippets.count) v.descriptionSnippet = TBText(TBDict(snippets[0])[@"snippetText"]);
     }
     // "videoInfo" of playlist rows: "1.2M views · 3 years ago"
-    if (!v.viewsText.length && r[@"videoInfo"]) {
-        NSArray *runs = TBArr(TBDict(r[@"videoInfo"])[@"runs"]);
-        NSMutableArray *texts = [NSMutableArray array];
-        for (id run in runs) { NSString *t = [TBStr(TBDict(run)[@"text"]) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]; if (t.length && ![t isEqualToString:@"·"]) [texts addObject:t]; }
-        if (texts.count) v.viewsText = texts[0];
-        if (texts.count > 1) v.publishedText = texts[1];
-    }
+    TBReadVideoMetadata(v, TBText(r[@"videoInfo"]));
+    if (!v.viewCount) v.viewCount = TBNumberFromText(v.viewsText);
     for (id b in TBArr(r[@"badges"])) {
         NSString *style = TBStr(TBDict(TBDict(b)[@"metadataBadgeRenderer"])[@"style"]);
         NSString *label = TBStr(TBDict(TBDict(b)[@"metadataBadgeRenderer"])[@"label"]);
@@ -188,7 +208,6 @@ static TBVideo *TBVideoFromLockup(NSDictionary *lockup)
     }
     // metadata rows: [channel] [views · age]
     NSArray *rows = TBArr(TBDict(TBDict(meta[@"metadata"])[@"contentMetadataViewModel"])[@"metadataRows"]);
-    NSMutableArray *texts = [NSMutableArray array];
     NSInteger rowIndex = 0;
     for (id row in rows) {
         for (id part in TBArr(TBDict(row)[@"metadataParts"])) {
@@ -199,23 +218,15 @@ static TBVideo *TBVideoFromLockup(NSDictionary *lockup)
                 v.channelName = text;
                 v.channelId = TBBrowseIdIn(p);
             } else {
-                // Some lockups combine views and age into a single metadata part.
-                for (NSString *part in [text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"·•"]]) {
-                    NSString *value = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                    if (value.length) [texts addObject:value];
-                }
+                TBReadVideoMetadata(v, text);
             }
         }
         rowIndex++;
     }
-    for (NSString *t in texts) {
-        if ([t rangeOfString:@"watching" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"sleduj" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"đang xem" options:NSCaseInsensitiveSearch].location != NSNotFound) { v.viewsText = t; v.isLive = YES; }
-        else if (!v.viewsText.length && ([t rangeOfString:@"view" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"zhlédnut" options:NSCaseInsensitiveSearch].location != NSNotFound || [t rangeOfString:@"lượt xem" options:NSCaseInsensitiveSearch].location != NSNotFound)) v.viewsText = t;
-        else if (!v.publishedText.length) v.publishedText = t;
-    }
+    if (!v.publishedText.length) v.publishedText = TBText(meta[@"publishedTimeText"]) ?: TBText(lockup[@"publishedTimeText"]);
     v.viewCount = TBNumberFromText(v.viewsText);
     NSDictionary *avatar = TBFindFirst(meta[@"image"], @"avatarViewModel");
-    v.channelAvatarURL = TBThumbnailURL(avatar[@"image"]);
+    v.channelAvatarURL = TBArtworkURL(avatar ?: meta[@"image"], 88);
     if (!v.channelId.length) v.channelId = TBBrowseIdIn(meta[@"image"]);
     NSMutableArray *resumes = [NSMutableArray array];
     TBFindAll(lockup, @"thumbnailOverlayResumePlaybackRenderer", resumes, 0);
@@ -272,7 +283,7 @@ static TBChannel *TBChannelFromLockup(NSDictionary *lockup)
     if (![c.channelId hasPrefix:@"UC"]) return nil;
     NSDictionary *meta = TBDict(TBDict(lockup[@"metadata"])[@"lockupMetadataViewModel"]);
     c.title = TBText(meta[@"title"]);
-    c.avatarURL = TBThumbnailURL(lockup[@"contentImage"]) ?: TBThumbnailURL(meta[@"image"]);
+    c.avatarURL = TBArtworkURL(lockup[@"contentImage"], 160) ?: TBArtworkURL(meta[@"image"], 160);
     NSArray *rows = TBArr(TBDict(TBDict(meta[@"metadata"])[@"contentMetadataViewModel"])[@"metadataRows"]);
     for (id row in rows) {
         for (id part in TBArr(TBDict(row)[@"metadataParts"])) {
@@ -305,7 +316,7 @@ static TBChannel *TBChannelFromRenderer(NSDictionary *r)
     c.channelId = TBStr(r[@"channelId"]) ?: TBBrowseIdIn(r[@"navigationEndpoint"]);
     if (!c.channelId.length) return nil;
     c.title = TBText(r[@"title"]);
-    c.avatarURL = TBThumbnailURL(r[@"thumbnail"]);
+    c.avatarURL = TBArtworkURL(r[@"thumbnail"], 160);
     c.descriptionText = TBText(r[@"descriptionSnippet"]);
     // (YouTube swaps these two fields on the web: the one with "@" is the handle)
     for (NSString *text in @[ TBText(r[@"subscriberCountText"]) ?: @"", TBText(r[@"videoCountText"]) ?: @"" ]) {
@@ -387,28 +398,23 @@ static TBVideo *TBVideoFromTile(NSDictionary *tile)
         }
     }
     if (!v.channelAvatarURL.length) {
-        v.channelAvatarURL = TBThumbnailURL(TBFindFirst(tile, @"channelThumbnail") ?: TBFindFirst(tile, @"avatar"));
+        v.channelAvatarURL = TBArtworkURL(TBFindFirst(tile, @"channelThumbnail") ?: TBFindFirst(tile, @"avatar"), 88);
     }
-    if (lines.count > 1) {
-        NSDictionary *line1 = TBDict(lines[1]);
+    for (NSUInteger row = 1; row < lines.count; row++) {
+        NSDictionary *line1 = TBDict(lines[row]);
         NSDictionary *lr1 = TBDict(line1[@"lineRenderer"]);
         NSArray *items1 = TBArr(lr1[@"items"]);
         for (id it in items1) {
             NSDictionary *lineItem = TBDict(TBDict(it)[@"lineItemRenderer"]);
             NSString *t = TBText(lineItem[@"text"]);
             if (!t.length) continue;
-            if ([t rangeOfString:@"view" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                [t rangeOfString:@"zhlédnutí" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                [t rangeOfString:@"lượt xem" options:NSCaseInsensitiveSearch].location != NSNotFound) {
-                v.viewsText = t;
-            } else if ([t rangeOfString:@":"].location != NSNotFound && !v.lengthText.length) {
+            if ([t rangeOfString:@":"].location != NSNotFound && !v.lengthText.length && [t rangeOfString:@"·"].location == NSNotFound) {
                 v.lengthText = t;
                 v.lengthSeconds = TBSecondsFromLengthText(t);
-            } else if (!v.publishedText.length) {
-                v.publishedText = t;
-            }
+            } else TBReadVideoMetadata(v, t);
         }
     }
+    if (!v.publishedText.length) v.publishedText = TBText(tile[@"publishedTimeText"]) ?: TBText(metadata[@"publishedTimeText"]);
     v.viewCount = TBNumberFromText(v.viewsText);
     NSMutableArray *resumes = [NSMutableArray array];
     TBFindAll(tile, @"thumbnailOverlayResumePlaybackRenderer", resumes, 0);
@@ -736,7 +742,7 @@ static NSString *TBCommentCountLabel(NSString *text)
     c.channelId = TBStr(meta[@"externalId"]);
     c.title = TBStr(meta[@"title"]);
     c.descriptionText = TBStr(meta[@"description"]);
-    c.avatarURL = TBThumbnailURL(meta[@"avatar"]);
+    c.avatarURL = TBArtworkURL(meta[@"avatar"], 160);
     NSString *vanity = TBStr(meta[@"vanityChannelUrl"]);
     NSRange at = [vanity rangeOfString:@"@"];
     if (at.location != NSNotFound) c.handle = [vanity substringFromIndex:at.location];
@@ -746,8 +752,8 @@ static NSString *TBCommentCountLabel(NSString *text)
     if (old) {
         if (!c.channelId.length) c.channelId = TBStr(old[@"channelId"]);
         if (!c.title.length) c.title = TBText(old[@"title"]);
-        if (!c.avatarURL.length) c.avatarURL = TBThumbnailURL(old[@"avatar"]);
-        c.bannerURL = TBThumbnailURL(old[@"banner"]);
+        if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(old[@"avatar"], 160);
+        c.bannerURL = TBArtworkURL(old[@"banner"], TBChannelBannerWidth());
         c.subscribersText = TBText(old[@"subscriberCountText"]);
         c.videoCountText = TBText(old[@"videosCountText"]);
         if (!c.handle.length) c.handle = TBText(old[@"channelHandleText"]);
@@ -755,8 +761,8 @@ static NSString *TBCommentCountLabel(NSString *text)
     NSDictionary *page = TBDict(TBDict(TBDict(header[@"pageHeaderRenderer"])[@"content"])[@"pageHeaderViewModel"]);
     if (page) {
         if (!c.title.length) c.title = TBStr(TBDict(header[@"pageHeaderRenderer"])[@"pageTitle"]);
-        if (!c.avatarURL.length) c.avatarURL = TBThumbnailURL(TBFindFirst(page[@"image"], @"avatarViewModel"));
-        c.bannerURL = TBThumbnailURL(TBFindFirst(page[@"banner"], @"image")) ?: c.bannerURL;
+        if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(TBFindFirst(page[@"image"], @"avatarViewModel"), 160);
+        c.bannerURL = TBArtworkURL(TBFindFirst(page[@"banner"], @"image"), TBChannelBannerWidth()) ?: c.bannerURL;
         NSArray *rows = TBArr(TBDict(TBDict(page[@"metadata"])[@"contentMetadataViewModel"])[@"metadataRows"]);
         for (id row in rows) {
             for (id part in TBArr(TBDict(row)[@"metadataParts"])) {
@@ -1031,7 +1037,7 @@ static NSString *TBCommentCountLabel(NSString *text)
                 c.channelId = browseId;
                 c.title = TBText(entry[@"formattedTitle"]) ?: (TBText(entry[@"title"]) ?: (TBText(entry[@"text"]) ?: TBText(entry[@"accessibility"])));
                 if (!c.title.length) c.title = TBText(TBFindFirst(entry, @"text"));
-                c.avatarURL = TBThumbnailURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"));
+                c.avatarURL = TBArtworkURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"), 160);
                 [channels addObject:c];
             }
             if (channels.count > 0 || [[TBAccount shared] usesCustomOAuthClient]) {
@@ -1051,7 +1057,7 @@ static NSString *TBCommentCountLabel(NSString *text)
                     TBChannel *c = [[TBChannel alloc] init];
                     c.channelId = browseId;
                     c.title = TBText(entry[@"formattedTitle"]) ?: (TBText(entry[@"title"]) ?: TBText(entry[@"text"]));
-                    c.avatarURL = TBThumbnailURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"));
+                    c.avatarURL = TBArtworkURL(entry[@"thumbnail"] ?: TBFindFirst(entry, @"thumbnail"), 160);
                     [channels addObject:c];
                 }
                 if (channels.count > 0) {
@@ -1132,7 +1138,7 @@ static NSString *TBCommentCountLabel(NSString *text)
             TBChannel *c = [[TBChannel alloc] init];
             c.title = TBText(owner[@"title"]);
             c.channelId = TBBrowseIdIn(owner[@"title"]) ?: TBBrowseIdIn(owner[@"navigationEndpoint"]);
-            c.avatarURL = TBThumbnailURL(owner[@"thumbnail"]);
+            c.avatarURL = TBArtworkURL(owner[@"thumbnail"], 160);
             c.subscribersText = TBText(owner[@"subscriberCountText"]);
             // Collaborative videos can have several separately linked names in the owner title.
             // Pair the first channel's name with its endpoint; an ambiguous avatar is fetched by channel ID.

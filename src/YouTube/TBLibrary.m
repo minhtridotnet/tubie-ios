@@ -256,6 +256,25 @@ static const NSTimeInterval TBFeedCacheSeconds = 300;
 
 - (NSArray *)history { return [self.historyList copy]; }
 
+- (void)fillCachedVideoDates:(NSArray *)items
+{
+    NSMutableDictionary *dates = [NSMutableDictionary dictionary];
+    for (NSArray *list in @[self.historyList, self.laterList, self.feed ?: @[]]) {
+        for (TBVideo *video in list) {
+            if (video.videoId.length && (video.publishedAt || video.publishedText.length))
+                dates[video.videoId] = video;
+        }
+    }
+    for (id item in items) {
+        if (![item isKindOfClass:[TBVideo class]]) continue;
+        TBVideo *video = item;
+        if (video.publishedAt || video.publishedText.length || !video.videoId.length) continue;
+        TBVideo *cached = dates[video.videoId];
+        video.publishedAt = cached.publishedAt;
+        video.publishedText = cached.publishedText;
+    }
+}
+
 - (void)addToHistory:(TBVideo *)video
 {
     if (!video.videoId.length || ![TBSettings keepHistory]) return;
@@ -283,6 +302,18 @@ static const NSTimeInterval TBFeedCacheSeconds = 300;
             if (video.title.length && ![video.title isEqualToString:v.title]) { v.title = video.title; changed = YES; }
             if (video.channelName.length && ![video.channelName isEqualToString:v.channelName]) { v.channelName = video.channelName; changed = YES; }
             if (video.channelId.length && !v.channelId.length) { v.channelId = video.channelId; changed = YES; }
+            if (video.channelAvatarURL.length && ![v.channelAvatarURL isEqualToString:video.channelAvatarURL]) {
+                v.channelAvatarURL = video.channelAvatarURL;
+                changed = YES;
+            }
+            if (video.publishedText.length && ![v.publishedText isEqualToString:video.publishedText]) {
+                v.publishedText = video.publishedText;
+                changed = YES;
+            }
+            if (video.publishedAt && ![v.publishedAt isEqualToDate:video.publishedAt]) {
+                v.publishedAt = video.publishedAt;
+                changed = YES;
+            }
             if (video.lengthSeconds > 0 && v.lengthSeconds <= 0) { v.lengthSeconds = video.lengthSeconds; v.lengthText = [TBUtils formatDuration:video.lengthSeconds]; changed = YES; }
             if (video.isLive != v.isLive) { v.isLive = video.isLive; changed = YES; }
         }

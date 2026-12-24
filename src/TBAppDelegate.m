@@ -135,6 +135,16 @@ static NSUInteger TBHandoffGeneration;
 {
     // (a peer that went away must not kill the process while a socket is written to)
     signal(SIGPIPE, SIG_IGN);
+    if ([UIDevice currentDevice].systemVersion.integerValue < 6) {
+        NSArray *array = @[@"Tubie"];
+        NSDictionary *dictionary = @{@"name": array};
+        NSMutableArray *mutableArray = [array mutableCopy];
+        NSMutableDictionary *mutableDictionary = [dictionary mutableCopy];
+        mutableArray[0] = @"OK";
+        mutableDictionary[@"name"] = mutableArray;
+        BOOL valid = [dictionary[@"name"][0] isEqual:@"Tubie"] && [mutableDictionary[@"name"][0] isEqual:@"OK"];
+        if (!valid) TBLog(@"Foundation collection compatibility check failed");
+    }
     [TBSettings registerDefaults];
     TBPlaybackLog(@"Tubie %@ starting on %@ (iOS %@)", [TBUtils appVersion], [TBUtils deviceModel], [UIDevice currentDevice].systemVersion);
     // iOS 7 and newer (the arm64 build): the iOS 6 look of the bars, full-screen modals; nothing on iOS 6

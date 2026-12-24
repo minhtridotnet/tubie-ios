@@ -9,6 +9,10 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
 
+@interface TBLibraryViewController ()
++ (void)reportHistoryRemoval:(NSString *)videoId;
+@end
+
 @implementation TBLibraryViewController
 
 - (instancetype)init
@@ -110,7 +114,7 @@
             if (![item isKindOfClass:[TBVideo class]]) return;
             NSString *vid = [(TBVideo *)item videoId];
             [[TBLibrary shared] removeFromHistory:vid];
-            [[TBAccount shared] removeFromHistory:vid completion:nil];
+            [TBLibraryViewController reportHistoryRemoval:vid];
             NSMutableArray *curr = [weakGrid.items mutableCopy];
             [curr removeObject:item];
             [weakGrid replaceItems:curr];
@@ -205,7 +209,7 @@
             grid.onRemoveItem = ^(id item) {
                 NSString *vid = [(TBVideo *)item videoId];
                 [library removeFromHistory:vid];
-                if ([[TBAccount shared] isSignedIn]) [[TBAccount shared] removeFromHistory:vid completion:nil];
+                [TBLibraryViewController reportHistoryRemoval:vid];
                 [weakGrid replaceItems:[library history]];
             };
             grid.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:L(@"Clear") style:UIBarButtonItemStyleBordered target:self action:@selector(clearHistoryTapped)];
@@ -234,11 +238,20 @@
     [self.navigationController pushViewController:grid animated:YES];
 }
 
++ (void)reportHistoryRemoval:(NSString *)videoId
+{
+    void (^complete)(NSError *) = ^(NSError *error) {
+        if (error) [TBUtils alertWithTitle:L(@"Removed locally. Account deletion failed.") message:error.localizedDescription];
+        else [TBUtils alertWithTitle:L(@"Deletion complete") message:nil];
+    };
+    if ([[TBAccount shared] isSignedIn]) [[TBAccount shared] removeFromHistory:videoId completion:complete];
+    else complete(nil);
+}
+
 - (void)clearHistoryTapped
 {
     UIViewController *top = self.navigationController.topViewController;
-    [TBUtils confirmHistoryDeletion:L(@"Clear watch history?") message:L(@"On this device") completion:^{
-        [[TBLibrary shared] clearHistory];
+    [TBUtils confirmClearHistory:NO completion:^{
         if ([top isKindOfClass:[TBGridViewController class]]) [(TBGridViewController *)top replaceItems:@[]];
     }];
 }

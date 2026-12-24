@@ -12,10 +12,13 @@
 #import "TBCommon.h"
 #import "TBInnertube.h"
 #import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 #import <MediaPlayer/MediaPlayer.h>
 
 @interface TBPlaybackSession ()
 @property (nonatomic) NSUInteger restartGeneration;
+@property (nonatomic) NSTimeInterval restartSeekFinished;
+@property (nonatomic) BOOL restartReady;
 @property (nonatomic) NSUInteger sourceGeneration;
 @property (nonatomic) NSUInteger infoGeneration;
 @end
@@ -32,6 +35,8 @@
     self.restartGeneration++;
     self.loopingSeek = NO;
     self.restartStarted = 0;
+    self.restartSeekFinished = 0;
+    self.restartReady = NO;
     self.rebuiltForRestart = NO;
 }
 
@@ -49,14 +54,44 @@
     NSUInteger generation = self.restartGeneration;
     AVPlayerItem *item = self.player.currentItem;
     __weak TBPlaybackSession *weakSelf = self;
-    [self.player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
+    CMTime start = kCMTimeZero;
+    if (item.seekableTimeRanges.count) {
+        CMTimeRange range = [item.seekableTimeRanges.firstObject CMTimeRangeValue];
+        if (CMTIME_IS_NUMERIC(range.start) && CMTimeCompare(range.start, kCMTimeZero) > 0) start = range.start;
+    }
+    [self.player seekToTime:start toleranceBefore:kCMTimeZero toleranceAfter:CMTimeMake(1, 10) completionHandler:^(BOOL finished) {
         TBMain(^{
             TBPlaybackSession *session = weakSelf;
             if (!session || session.restartGeneration != generation || session.player.currentItem != item) return;
             session.loopingSeek = NO;
+            session.restartSeekFinished = [NSDate timeIntervalSinceReferenceDate];
+            TBPlaybackLog(@"Replay %@: seek %.2f s, success %d", session.video.videoId,
+                          session.restartSeekFinished - session.restartStarted, finished);
             completion(finished);
         });
     }];
+}
+
+- (BOOL)canResumeRestart
+{
+    if (!self.restartStarted || self.restartReady) return YES;
+    AVPlayerItem *item = self.player.currentItem;
+    if (self.loopingSeek || item.status != AVPlayerItemStatusReadyToPlay) return NO;
+    double position = CMTimeGetSeconds(self.player.currentTime);
+    BOOL buffered = item.playbackLikelyToKeepUp;
+    for (NSValue *value in item.loadedTimeRanges) {
+        CMTimeRange range = [value CMTimeRangeValue];
+        double start = CMTimeGetSeconds(range.start), end = CMTimeGetSeconds(CMTimeRangeGetEnd(range));
+        if (start <= position + 0.1 && end >= position + 0.25) { buffered = YES; break; }
+    }
+    // Some legacy items never report a loaded range until playback is requested.
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSTimeInterval waiting = now - (self.restartSeekFinished ?: self.restartStarted);
+    if (!buffered && waiting < (item.playbackBufferEmpty ? 1.0 : 0.5)) return NO;
+    self.restartReady = YES;
+    NSString *format = self.speedMP4 || !self.source.hasHLS ? @"MP4" : (self.source.isRemuxed ? @"DASH" : @"HLS");
+    TBPlaybackLog(@"Replay %@ (%@): ready %.2f s", self.video.videoId, format, now - self.restartStarted);
+    return YES;
 }
 
 - (BOOL)restartTimedOutAt:(NSTimeInterval)now
@@ -64,11 +99,12 @@
     if (!self.restartStarted) return NO;
     double position = CMTimeGetSeconds(self.player.currentTime);
     double duration = CMTimeGetSeconds(self.player.currentItem.duration);
-    if (!self.loopingSeek && position > 0 && (!isfinite(duration) || position < duration - MIN(0.1, duration * 0.1)) && self.player.rate > 0) {
+    if (self.restartReady && position > 0 && (!isfinite(duration) || position < duration - MIN(0.1, duration * 0.1)) && self.player.rate > 0) {
+        TBPlaybackLog(@"Replay %@: first progress %.2f s at %.2f", self.video.videoId, now - self.restartStarted, position);
         [self resetRestart];
         return NO;
     }
-    if (!self.wantsToPlay && !self.loopingSeek && self.player.currentItem.status == AVPlayerItemStatusReadyToPlay &&
+    if (!self.wantsToPlay && self.restartReady && self.player.currentItem.status == AVPlayerItemStatusReadyToPlay &&
         isfinite(position) && position < 1) {
         [self resetRestart];
         return NO;
@@ -175,6 +211,7 @@
 @property (nonatomic, strong) UIView *bar;
 @property (nonatomic, strong) UIView *hairline;
 @property (nonatomic, strong) UIView *videoHost;
+@property (nonatomic, strong) UIView *progressBar;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic) BOOL interrupted;
 @property (nonatomic) BOOL inBackground;
@@ -245,6 +282,10 @@
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
     self.spinner.hidesWhenStopped = YES;
     [self.bar addSubview:self.spinner];
+    self.progressBar = [[UIView alloc] initWithFrame:CGRectZero];
+    self.progressBar.backgroundColor = [[TBTheme shared] liveColor];
+    self.progressBar.userInteractionEnabled = NO;
+    [self.bar addSubview:self.progressBar];
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.titleLabel.backgroundColor = [UIColor clearColor];
@@ -313,6 +354,7 @@
 - (UIView *)barPreviewInView:(UIView *)view title:(NSString *)title playing:(BOOL)playing replay:(BOOL)replay
 {
     self.titleLabel.text = title;
+    self.progressBar.hidden = YES;
     TBTheme *theme = [TBTheme shared];
     [self.playButton setImage:replay ? [theme replayIcon] : (playing ? [theme pauseIcon] : [theme playIcon]) forState:UIControlStateNormal];
     [self.bar layoutIfNeeded];
@@ -346,7 +388,8 @@
     CGFloat videoW = floor(barH * 16.0 / 9.0);
     self.videoHost.frame = CGRectMake(0, 0, videoW, barH);
     self.spinner.center = self.videoHost.center;
-    if (self.session.videoSurface.superview == self.videoHost) self.session.videoSurface.frame = self.videoHost.bounds;
+    [self updateProgress];
+    if (self.session.videoSurface.superview == self.videoHost && !self.expansionDragging) self.session.videoSurface.frame = self.videoHost.bounds;
     CGFloat rightX = W;
     self.closeButton.frame = CGRectMake(rightX - 46, (barH - 44) / 2, 44, 44); rightX -= 46;
     self.playButton.frame = CGRectMake(rightX - 46, (barH - 44) / 2, 44, 44); rightX -= 46;
@@ -377,6 +420,8 @@
     self.window.hidden = NO;
     self.bar.alpha = 1;
     self.bar.transform = CGAffineTransformIdentity;
+    self.bar.clipsToBounds = YES;
+    self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1;
     TBModernStatusBarChanged(self.window.rootViewController);
     if (self.window.isKeyWindow) [[UIApplication sharedApplication].delegate.window makeKeyWindow];
     [self layoutForOrientation];
@@ -421,7 +466,7 @@
 {
     if (!self.shortsToken && !self.interrupted && (!self.inBackground || [TBSettings backgroundAudio]) &&
         session == self.session && session.wantsToPlay && !session.ended && !session.loopingSeek && !session.sourceTask &&
-        session.player.currentItem && session.pendingSeek < 0 && session.player.rate < 0.01f) [session play];
+        session.player.currentItem && session.pendingSeek < 0 && session.player.rate < 0.01f && [session canResumeRestart]) [session play];
 }
 
 - (void)suspendForShorts:(id)token
@@ -516,7 +561,7 @@
     }
     session.rebuiltForRestart = YES;
     session.restartStarted = [NSDate timeIntervalSinceReferenceDate];
-    session.pendingSeek = 0;
+    session.pendingSeek = -1;
     [self installSource:session.source error:nil];
 }
 
@@ -613,10 +658,14 @@
 {
     UIView *surface = self.session.videoSurface;
     if (!surface || surface.superview == self.container) return;
-    self.expansionStartFrame = [self.videoHost convertRect:self.videoHost.bounds toView:self.container];
+    if (CGAffineTransformIsIdentity(self.bar.transform))
+        self.expansionStartFrame = [self.videoHost convertRect:self.videoHost.bounds toView:self.container];
     CGRect currentFrame = [surface convertRect:surface.bounds toView:self.container];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     [self.container addSubview:surface];
     surface.frame = currentFrame;
+    [CATransaction commit];
 }
 
 - (void)cancelExpansion
@@ -625,7 +674,7 @@
     if (!session) return;
     self.expansionDragging = NO;
     self.expanding = YES;
-    [UIView animateWithDuration:0.2 animations:^{
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         session.videoSurface.frame = session.videoSurface.superview == self.container ? self.expansionStartFrame : self.videoHost.bounds;
         self.bar.alpha = 1;
         self.bar.transform = CGAffineTransformIdentity;
@@ -648,9 +697,9 @@
     CGRect target = [view convertRect:view.bounds toView:view.window];
     target = [view.window convertRect:target toWindow:self.window];
     target = [self.container convertRect:target fromView:self.window];
-    [UIView animateWithDuration:0.26 animations:^{
+    [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         session.videoSurface.frame = target;
-        self.bar.transform = CGAffineTransformMakeTranslation(0, self.container.bounds.size.height - CGRectGetMinY(self.bar.frame) + self.bar.transform.ty);
+        self.bar.transform = CGAffineTransformMakeTranslation(0, self.container.bounds.size.height - self.expansionStartFrame.origin.y);
         self.bar.alpha = 0;
         if (animations) animations();
     } completion:^(BOOL finished) { if (completion) completion(); }];
@@ -698,8 +747,8 @@
             from.origin.y + (to.origin.y - from.origin.y) * progress,
             from.size.width + (to.size.width - from.size.width) * progress,
             from.size.height + (to.size.height - from.size.height) * progress);
-        // Keep the touched surface in the bar's hierarchy until the pan ends.
         self.bar.transform = CGAffineTransformMakeTranslation(0, progress * (bounds.size.height - from.origin.y));
+        // Keep the touch target attached until release. The bar has already moved.
         self.session.videoSurface.frame = [self.videoHost convertRect:frame fromView:self.container];
         self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1 - progress;
     } else if (gesture.state == UIGestureRecognizerStateEnded && self.expansionDragging) {
@@ -712,8 +761,26 @@
     }
 }
 
+- (void)updateProgress
+{
+    AVPlayerItem *item = self.session.player.currentItem;
+    double duration = item ? CMTimeGetSeconds(item.duration) : 0;
+    if (!isfinite(duration) || duration <= 0) duration = self.session.video.lengthSeconds;
+    BOOL visible = item && !self.session.source.isLive && isfinite(duration) && duration > 0;
+    self.progressBar.hidden = !visible;
+    if (!visible) return;
+    double position = CMTimeGetSeconds(self.session.player.currentTime);
+    double fraction = isfinite(position) ? MAX(0, MIN(1, position / duration)) : 0;
+    if (self.session.ended) fraction = 1;
+    else if (self.session.restartStarted || self.session.pendingSeek == 0) fraction = 0;
+    CGRect bounds = self.bar.bounds;
+    self.progressBar.frame = CGRectMake(0, bounds.size.height - 2, floor(bounds.size.width * fraction), 2);
+    if (self.bar.subviews.lastObject != self.progressBar) [self.bar bringSubviewToFront:self.progressBar];
+}
+
 - (void)updatePlayPauseIcon
 {
+    [self updateProgress];
     BOOL playing = self.session.wantsToPlay;
     AVPlayerItem *item = self.session.player.currentItem;
     BOOL stalled = self.stalledSince > 0 && [NSDate timeIntervalSinceReferenceDate] - self.stalledSince > 1.0;
@@ -751,7 +818,11 @@
             [self recoverRestart];
             return;
         }
-        if (session.loopingSeek) return;
+        if (session.restartStarted) {
+            [self resumeSessionIfNeeded:session];
+            [self updatePlayPauseIcon];
+            return;
+        }
     }
     if (session.wantsToPlay && item.status == AVPlayerItemStatusFailed) {
         [self refreshSource];

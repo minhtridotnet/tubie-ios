@@ -1,5 +1,7 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
+#import "TBLibrary.h"
+#import "TBSettings.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <sys/types.h>
 #include <sys/sysctl.h>
@@ -10,7 +12,7 @@
 @end
 
 @implementation TBHistoryAlert
-- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex
+- (void)alertView:(UIAlertView *)alertView didDismissWithButtonIndex:(NSInteger)buttonIndex
 {
     if (buttonIndex != alertView.cancelButtonIndex && self.confirmation) self.confirmation();
     self.confirmation = nil;
@@ -341,10 +343,15 @@ static BOOL TBCodePointHasNoGlyph(UTF32Char c)
 
 #pragma mark - App
 
++ (void)setScreenAwake:(BOOL)awake
+{
+    UIApplication *app = [UIApplication sharedApplication];
+    if (app.idleTimerDisabled != awake) app.idleTimerDisabled = awake;
+}
+
 + (NSString *)appVersion
 {
-    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
-    NSString *version = info[@"CFBundleShortVersionString"] ?: @"0";
+    NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0";
     NSString *path = [[NSBundle mainBundle] pathForResource:@"BuildRevision" ofType:@"txt"];
     NSString *revision = path.length ? [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
     return revision.length ? [NSString stringWithFormat:@"%@ (%@)", version, revision] : version;
@@ -372,9 +379,25 @@ static BOOL TBCodePointHasNoGlyph(UTF32Char c)
     return [self ensureDirectory:paths[0]];
 }
 
++ (void)confirmClearHistory:(BOOL)searches completion:(dispatch_block_t)completion
+{
+    NSUInteger count = searches ? [TBSettings recentSearches].count : [TBLibrary shared].history.count;
+    if (!count) {
+        [self alertWithTitle:L(@"No history to delete") message:nil];
+        return;
+    }
+    NSString *question = searches ? L(@"Clear recent search history?") : L(@"Clear watch history?");
+    [self confirmHistoryDeletion:question message:nil completion:^{
+        if (searches) [TBSettings clearRecentSearches];
+        else [[TBLibrary shared] clearHistory];
+        if (completion) completion();
+        [self alertWithTitle:L(@"Deletion complete") message:nil];
+    }];
+}
+
 + (void)confirmHistoryDeletion:(NSString *)title message:(NSString *)message completion:(dispatch_block_t)completion
 {
-    TBHistoryAlert *alert = [[TBHistoryAlert alloc] initWithTitle:title message:message delegate:nil
+    TBHistoryAlert *alert = [[TBHistoryAlert alloc] initWithTitle:L(@"Confirm") message:message.length ? [NSString stringWithFormat:@"%@\n%@", title, message] : title delegate:nil
         cancelButtonTitle:L(@"Cancel") otherButtonTitles:L(@"Delete"), nil];
     alert.delegate = alert;
     alert.confirmation = completion;

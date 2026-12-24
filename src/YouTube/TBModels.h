@@ -266,6 +266,8 @@ NSString *TBText(id node);                                  // {"simpleText"}, {
 NSArray *TBTextLinks(id node);
 // A navigation endpoint / innertube command as a web address (urlEndpoint, watch, shorts, channel, playlist), or nil
 NSString *TBEndpointURL(id endpoint);
+NSString *TBArtworkURL(id node, NSInteger requestedWidth);
+NSInteger TBChannelBannerWidth(void);
 NSString *TBThumbnailURL(id node);                          // the largest of {"thumbnails":[{url,width}]} or {"sources":[...]}
 long long TBNumberFromText(NSString *text);                 // "67,046 views" -> 67046, "1.2M" -> 1200000
 NSString *TBAbsoluteURL(NSString *url);                     // "//yt3..." -> "https://yt3..."

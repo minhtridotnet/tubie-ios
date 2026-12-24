@@ -62,12 +62,14 @@
     self.banner = [[TBImageView alloc] initWithFrame:CGRectZero];
     self.banner.contentMode = UIViewContentModeScaleAspectFill;
     self.banner.clipsToBounds = YES;
-    self.banner.maxPixels = 1024;
+    self.banner.channelArtwork = YES;
+    self.banner.maxPixels = TBChannelBannerWidth();
     [self.header addSubview:self.banner];
     self.avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
     self.avatar.contentMode = UIViewContentModeScaleAspectFill;
     self.avatar.clipsToBounds = YES;
-    self.avatar.maxPixels = 200;
+    self.avatar.channelArtwork = YES;
+    self.avatar.maxPixels = 160;
     self.avatar.layer.borderWidth = 3;
     [self.header addSubview:self.avatar];
     self.nameLabel = [[UILabel alloc] initWithFrame:CGRectZero];

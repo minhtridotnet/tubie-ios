@@ -254,8 +254,7 @@
         if ((NSUInteger)indexPath.row < recent.count) {
             self.searchBar.text = recent[(NSUInteger)indexPath.row];
         } else {
-            [TBUtils confirmHistoryDeletion:L(@"Clear recent searches") message:L(@"On this device") completion:^{
-                [TBSettings clearRecentSearches];
+            [TBUtils confirmClearHistory:YES completion:^{
                 [tableView reloadData];
             }];
             return;
@@ -280,6 +279,7 @@
     [TBUtils confirmHistoryDeletion:L(@"Remove from recent searches?") message:query completion:^{
         [TBSettings removeRecentSearch:query];
         [tableView reloadData];
+        [TBUtils alertWithTitle:L(@"Deletion complete") message:nil];
     }];
 }
 

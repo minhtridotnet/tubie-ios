@@ -165,7 +165,7 @@ NSString *TBImageURL(NSString *url)
     return url;
 }
 
-NSString *TBThumbnailURL(id node)
+NSString *TBArtworkURL(id node, NSInteger requestedWidth)
 {
     NSDictionary *d = TBDict(node);
     if (!d) return nil;
@@ -173,7 +173,7 @@ NSString *TBThumbnailURL(id node)
     if (!list) {
         // one level down: {"thumbnail": {"thumbnails": [...]}}, {"image": {"sources": [...]}}
         for (NSString *key in @[ @"thumbnail", @"image", @"primaryThumbnail", @"thumbnailViewModel", @"collectionThumbnailViewModel", @"avatar", @"avatarViewModel", @"decoratedAvatarViewModel" ]) {
-            NSString *found = TBThumbnailURL(d[key]);
+            NSString *found = TBArtworkURL(d[key], requestedWidth);
             if (found) return found;
         }
         return nil;
@@ -182,7 +182,8 @@ NSString *TBThumbnailURL(id node)
     NSInteger largest = 0;
     for (id item in list) largest = MAX(largest, TBInt(TBDict(item)[@"width"]));
     NSInteger quality = [TBSettings thumbnailQuality];
-    NSInteger target = quality == 2 ? NSIntegerMax : (largest <= 256 ? (quality == 0 ? 88 : 128) : (quality == 0 ? 320 : 480));
+    NSInteger target = requestedWidth > 0 ? requestedWidth :
+        (quality == 2 ? NSIntegerMax : (largest <= 256 ? (quality == 0 ? 88 : 128) : (quality == 0 ? 320 : 480)));
     for (id item in list) {
         NSDictionary *t = TBDict(item);
         if (!TBStr(t[@"url"]).length) continue;
@@ -191,6 +192,16 @@ NSString *TBThumbnailURL(id node)
             (width > target && old > target && width < old)))) best = t;
     }
     return TBImageURL(TBStr(best[@"url"]));
+}
+
+NSString *TBThumbnailURL(id node)
+{
+    return TBArtworkURL(node, 0);
+}
+
+NSInteger TBChannelBannerWidth(void)
+{
+    return [TBUtils screenScale] > 1 && [TBUtils physicalMemoryMB] >= 900 ? 2048 : 1280;
 }
 
 long long TBNumberFromText(NSString *text)

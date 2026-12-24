@@ -39,6 +39,7 @@
 @property (nonatomic) BOOL rebuiltForRestart;
 - (void)restartWithCompletion:(void (^)(BOOL finished))completion;
 - (void)resetRestart;
+- (BOOL)canResumeRestart;
 - (BOOL)restartTimedOutAt:(NSTimeInterval)now;
 @property (nonatomic) NSUInteger proxyGeneration;
 @property (nonatomic) float playbackRate;   // the speed this item plays at (0 = normal)

@@ -206,7 +206,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionSponsorBlock: return 2;
         case TBSectionCaptions: return 2;
         case TBSectionContent: return 4;
-        case TBSectionPrivacy: return 3;
+        case TBSectionPrivacy: return 4;
         case TBSectionAppearance: return 1;
         case TBSectionAdvanced: return 4;
         case TBSectionAbout: return 6;
@@ -394,7 +394,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
                 cell.accessoryView = [self switchOn:[TBSettings showDislikes] tag:tag];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             } else {
-                cell.textLabel.text = L(@"Clear history and searches");
+                cell.textLabel.text = row == 2 ? L(@"Clear watch history") : L(@"Clear recent searches");
                 cell.textLabel.textColor = [UIColor colorWithRed:0.75 green:0.1 blue:0.1 alpha:1];
             }
             break;
@@ -441,7 +441,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             break;
         default: break;
     }
-    UIColor *keep = ((sec == TBSectionPrivacy && row == 2) || (sec == TBSectionAccount && row == 1 && [[TBAccount shared] isSignedIn])) ? cell.textLabel.textColor : nil;
+    UIColor *keep = ((sec == TBSectionPrivacy && row >= 2) || (sec == TBSectionAccount && row == 1 && [[TBAccount shared] isSignedIn])) ? cell.textLabel.textColor : nil;
     [t styleCell:cell];
     if (keep) cell.textLabel.textColor = keep;
     return cell;
@@ -589,12 +589,8 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
             }];
         }
         else [self pushChoiceWithTitle:L(@"Region") keys:keys titles:titles selected:[TBSettings contentRegion] completion:^(NSString *key) { [TBSettings setContentRegion:key]; }];
-    } else if (sec == TBSectionPrivacy && row == 2) {
-        [TBUtils confirmHistoryDeletion:L(@"Clear history and searches") message:L(@"On this device") completion:^{
-            [[TBLibrary shared] clearHistory];
-            [TBSettings clearRecentSearches];
-            [TBUtils alertWithTitle:L(@"Cleared") message:L(@"The watch history and the recent searches are gone.")];
-        }];
+    } else if (sec == TBSectionPrivacy && row >= 2) {
+        [TBUtils confirmClearHistory:row == 3 completion:nil];
     } else if (sec == TBSectionAdvanced && row == 1) {
         __weak TBSettingsViewController *weakSelf = self;
         [[TBImageLoader shared] clearMemory];

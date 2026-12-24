@@ -384,3 +384,9 @@
 "Remove from recent searches?" = "Xóa khỏi tìm kiếm gần đây?";
 "Remove from watch history?" = "Xóa khỏi lịch sử xem?";
 "Clear watch history?" = "Xóa lịch sử xem?";
+"Confirm" = "Xác nhận";
+"Clear recent search history?" = "Xóa lịch sử tìm kiếm gần đây?";
+"Clear watch history" = "Xóa lịch sử xem";
+"No history to delete" = "Không có lịch sử để xóa";
+"Deletion complete" = "Đã xóa xong";
+"Removed locally. Account deletion failed." = "Đã xóa trên thiết bị. Không thể xóa khỏi tài khoản.";

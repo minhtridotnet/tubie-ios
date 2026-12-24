@@ -14,8 +14,11 @@ static void TBAddMissing(Class cls, SEL destination, SEL implementation)
 + (void)load
 {
     TBAddMissing(self, @selector(firstObject), @selector(tb_firstObject));
-    TBAddMissing(self, @selector(objectAtIndexedSubscript:), @selector(objectAtIndex:));
+    // NSArray and NSDictionary are class clusters. Dispatch to the concrete receiver
+    // instead of copying the abstract base class implementation.
+    TBAddMissing(self, @selector(objectAtIndexedSubscript:), @selector(tb_objectAtIndex:));
 }
+- (id)tb_objectAtIndex:(NSUInteger)index { return [self objectAtIndex:index]; }
 - (id)tb_firstObject { return self.count ? [self objectAtIndex:0] : nil; }
 @end
 
@@ -29,7 +32,8 @@ static void TBAddMissing(Class cls, SEL destination, SEL implementation)
 @end
 
 @implementation NSDictionary (TBEarlierFoundation)
-+ (void)load { TBAddMissing(self, @selector(objectForKeyedSubscript:), @selector(objectForKey:)); }
++ (void)load { TBAddMissing(self, @selector(objectForKeyedSubscript:), @selector(tb_objectForKey:)); }
+- (id)tb_objectForKey:(id)key { return [self objectForKey:key]; }
 @end
 
 @implementation NSMutableDictionary (TBEarlierFoundation)

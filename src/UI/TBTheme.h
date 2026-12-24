@@ -64,6 +64,7 @@
 - (UIImage *)backChevronWhite;
 - (UIImage *)minimizeChevronWhite;          // downward chevron: minimise the player to the floating mini bar
 - (UIImage *)replayIcon;                    // circular arrow, for a stream that ended
+- (UIImage *)viewCountIcon;
 - (UIImage *)skipIconForward:(BOOL)forward;
 // misc
 - (UIImage *)starIconFilled:(BOOL)filled color:(UIColor *)color size:(CGFloat)size;

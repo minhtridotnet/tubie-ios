@@ -99,7 +99,8 @@ static const CGFloat kRowThumbWidth = 136;
         _avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
         _avatar.contentMode = UIViewContentModeScaleAspectFill;
         _avatar.clipsToBounds = YES;
-        _avatar.maxPixels = 120;
+        _avatar.maxPixels = 88;
+        _avatar.channelArtwork = TBIsPad();
         [self.contentView addSubview:_avatar];
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _titleLabel.backgroundColor = [UIColor clearColor];
@@ -148,15 +149,20 @@ static const CGFloat kRowThumbWidth = 136;
     self.cardBackground.image = highlighted ? [t cardBackgroundImageHighlighted] : [t cardBackgroundImage];
 }
 
+- (void)setChannelAvatar:(NSString *)url
+{
+    if (self.showsAvatar) [self.avatar setImageURL:url placeholder:[[TBTheme shared] avatarPlaceholderWithSize:28]];
+}
+
 - (void)configureWithVideo:(TBVideo *)video asCard:(BOOL)card
 {
     TBTheme *t = [TBTheme shared];
     self.card = card;
     self.titleLabel.text = video.title.length ? video.title : L(@"Untitled");
     self.metaLabel.text = [video metaText];
-    self.showsAvatar = card && video.channelAvatarURL.length > 0;
+    self.showsAvatar = card && (TBIsPad() || video.channelAvatarURL.length > 0);
     self.avatar.hidden = !self.showsAvatar;
-    if (self.showsAvatar) [self.avatar setImageURL:video.channelAvatarURL placeholder:[t avatarPlaceholderWithSize:24]];
+    if (self.showsAvatar) [self setChannelAvatar:video.channelAvatarURL];
     NSString *thumb = card ? [video thumbnailURLForWidth:[TBUtils screenScale] > 1.5 ? 640 : 480] : [video thumbnailURLForWidth:320];
     if (!video.videoId.length) thumb = video.thumbnailURL;
     [self.thumbnail setImageURL:thumb placeholder:[t thumbnailPlaceholder]];
@@ -343,7 +349,8 @@ static const CGFloat kRowThumbWidth = 136;
         _avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
         _avatar.contentMode = UIViewContentModeScaleAspectFill;
         _avatar.clipsToBounds = YES;
-        _avatar.maxPixels = 150;
+        _avatar.maxPixels = 88;
+        _avatar.channelArtwork = TBIsPad();
         [self.contentView addSubview:_avatar];
         _nameLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _nameLabel.backgroundColor = [UIColor clearColor];
@@ -461,7 +468,7 @@ static const CGFloat kRowThumbWidth = 136;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
 @property (nonatomic, strong) UILabel *channelLabel;
-@property (nonatomic, strong) UILabel *viewsIcon;
+@property (nonatomic, strong) UIImageView *viewsIcon;
 @property (nonatomic, strong) UIView *progressTrack;
 @property (nonatomic, strong) UIView *progressBar;
 @property (nonatomic) double progress;
@@ -511,7 +518,7 @@ static const CGFloat kRowThumbWidth = 136;
     [t styleCell:self];
     self.titleLabel.textColor = [t primaryTextColor];
     self.metaLabel.textColor = [t secondaryTextColor];
-    self.channelLabel.textColor = self.viewsIcon.textColor = [t secondaryTextColor];
+    self.channelLabel.textColor = [t secondaryTextColor];
     self.progressBar.backgroundColor = [t liveColor];
 }
 
@@ -519,6 +526,7 @@ static const CGFloat kRowThumbWidth = 136;
 {
     self.channelLabel.hidden = self.viewsIcon.hidden = YES;
     self.metaLabel.numberOfLines = 2;
+    self.metaLabel.adjustsFontSizeToFitWidth = NO;
 }
 
 - (void)configureWithVideo:(TBVideo *)video
@@ -545,15 +553,14 @@ static const CGFloat kRowThumbWidth = 136;
         self.channelLabel.lineBreakMode = UILineBreakModeTailTruncation;
         self.channelLabel.numberOfLines = 1;
         [self.contentView addSubview:self.channelLabel];
-        self.viewsIcon = [[UILabel alloc] initWithFrame:CGRectZero];
-        self.viewsIcon.backgroundColor = [UIColor clearColor];
-        self.viewsIcon.font = [UIFont systemFontOfSize:9];
-        self.viewsIcon.text = @"▶";
+        self.viewsIcon = [[UIImageView alloc] initWithFrame:CGRectZero];
+        self.viewsIcon.contentMode = UIViewContentModeCenter;
         [self.contentView addSubview:self.viewsIcon];
     }
     self.channelLabel.hidden = NO;
     self.channelLabel.text = video.channelName;
-    self.channelLabel.textColor = self.viewsIcon.textColor = self.metaLabel.textColor;
+    self.channelLabel.textColor = self.metaLabel.textColor;
+    self.viewsIcon.image = [[TBTheme shared] viewCountIcon];
     NSString *date = video.publishedText;
     if (!date.length && video.publishedAt) date = [TBUtils formatRelativeDate:video.publishedAt];
     NSString *views = video.viewsText;
@@ -563,6 +570,8 @@ static const CGFloat kRowThumbWidth = 136;
     self.metaLabel.numberOfLines = 1;
     self.metaLabel.lineBreakMode = UILineBreakModeTailTruncation;
     self.metaLabel.text = views.length && date.length ? [NSString stringWithFormat:@"%@ · %@", views, date] : (views.length ? views : date);
+    self.metaLabel.adjustsFontSizeToFitWidth = YES;
+    self.metaLabel.minimumFontSize = 9;
 }
 
 - (void)configureWithPlaylist:(TBPlaylist *)playlist
@@ -682,7 +691,8 @@ static const CGFloat kRowThumbWidth = 136;
         _avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
         _avatar.contentMode = UIViewContentModeScaleAspectFill;
         _avatar.clipsToBounds = YES;
-        _avatar.maxPixels = 100;
+        _avatar.maxPixels = 88;
+        _avatar.channelArtwork = YES;
         [self.contentView addSubview:_avatar];
         _authorLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _authorLabel.backgroundColor = [UIColor clearColor];
@@ -798,7 +808,8 @@ static const CGFloat kRowThumbWidth = 136;
     TBTheme *theme = [TBTheme shared];
     if (!self.creatorHeart) {
         self.creatorAvatar = [[TBImageView alloc] initWithFrame:CGRectZero];
-        self.creatorAvatar.maxPixels = 40;
+        self.creatorAvatar.maxPixels = 88;
+        self.creatorAvatar.channelArtwork = YES;
         self.creatorAvatar.clipsToBounds = YES;
         self.creatorAvatar.layer.cornerRadius = 8;
         self.creatorAvatar.contentMode = UIViewContentModeScaleAspectFill;
@@ -856,6 +867,7 @@ static const CGFloat kRowThumbWidth = 136;
     self.creatorHeart.hidden = self.creatorAvatar.hidden = YES;
     self.footerLabel.text = [footer componentsJoinedByString:@"   "];
     self.footerLabel.textColor = [t secondaryTextColor];
+    self.avatar.maxPixels = [[comment valueForKey:@"isReply"] boolValue] ? 68 : 88;
     [self.avatar setImageURL:[comment valueForKey:@"authorAvatarURL"] placeholder:[t avatarPlaceholderWithSize:36]];
     [t setDisclosureIndicatorForCell:self enabled:replies > 0 && ![[comment valueForKey:@"isReply"] boolValue]];
     self.selectionStyle = replies > 0 ? UITableViewCellSelectionStyleBlue : UITableViewCellSelectionStyleNone;

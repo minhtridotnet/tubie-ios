@@ -26,6 +26,7 @@
 @property (nonatomic) CGPoint savedOffset;
 @property (nonatomic) NSUInteger generation;
 @property (nonatomic) BOOL inlineVisible;
+@property (nonatomic, strong) UIImageView *replySnapshot;
 @property (nonatomic, strong) UIView *inlineNavigationView;
 @property (nonatomic, strong) UILabel *inlineTitle;
 @property (nonatomic, strong) UIButton *backButton;
@@ -132,8 +133,21 @@
     for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:YES];
 }
 
+- (void)resetReplyTransition
+{
+    if (!self.replySnapshot) return;
+    [self.replySnapshot.layer removeAllAnimations];
+    [self.tableView.layer removeAllAnimations];
+    [self.inlineNavigationView.layer removeAllAnimations];
+    self.tableView.transform = self.inlineNavigationView.transform = CGAffineTransformIdentity;
+    [self.replySnapshot removeFromSuperview];
+    self.replySnapshot = nil;
+    self.tableView.superview.userInteractionEnabled = YES;
+}
+
 - (void)hideInlinePanel
 {
+    [self resetReplyTransition];
     self.inlineVisible = NO;
     for (TBCommentCell *cell in self.tableView.visibleCells) if ([cell isKindOfClass:[TBCommentCell class]]) [cell setMediaPreviewVisible:NO];
 }
@@ -161,18 +175,14 @@
     panel.userInteractionEnabled = NO;
     change();
     [self.tableView layoutIfNeeded];
-    CGAffineTransform down = CGAffineTransformMakeTranslation(0, size.height);
-    if (opening) {
-        self.tableView.transform = self.inlineNavigationView.transform = down;
-        [panel bringSubviewToFront:self.tableView];
-        [panel bringSubviewToFront:self.inlineNavigationView];
-    }
+    self.replySnapshot = snapshot;
+    CGFloat direction = opening ? 1 : -1;
+    self.tableView.transform = self.inlineNavigationView.transform = CGAffineTransformMakeTranslation(direction * size.width, 0);
     [UIView animateWithDuration:0.24 animations:^{
-        if (opening) self.tableView.transform = self.inlineNavigationView.transform = CGAffineTransformIdentity;
-        else snapshot.transform = down;
+        self.tableView.transform = self.inlineNavigationView.transform = CGAffineTransformIdentity;
+        snapshot.transform = CGAffineTransformMakeTranslation(-direction * size.width, 0);
     } completion:^(BOOL finished) {
-        [snapshot removeFromSuperview];
-        panel.userInteractionEnabled = YES;
+        if (self.replySnapshot == snapshot) [self resetReplyTransition];
     }];
 }
 

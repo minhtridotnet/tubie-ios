@@ -21,6 +21,7 @@
 - (NSArray *)cachedFeed;
 
 // History (TBVideo with watchedAt and position, newest first; 500 kept)
+- (void)fillCachedVideoDates:(NSArray *)items;
 - (NSArray *)history;
 - (void)addToHistory:(TBVideo *)video;
 // A video opened by its id alone gets its title and channel later: the entries in history and watch later follow

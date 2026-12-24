@@ -243,7 +243,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     [self applyPlaybackIntent];
     [self gestureSettingsChanged];
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationFade];
-    [UIApplication sharedApplication].idleTimerDisabled = [TBSettings keepScreenOn];
+    [self updateIdleTimer];
 }
 
 - (void)viewWillDisappear:(BOOL)animated
@@ -256,7 +256,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     [self cancelTap];
     [self endFastHold];
     [[UIApplication sharedApplication] setStatusBarHidden:NO withAnimation:UIStatusBarAnimationFade];
-    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    [TBUtils setScreenAwake:NO];
 }
 
 - (void)viewDidDisappear:(BOOL)animated
@@ -585,10 +585,16 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     if (note.object == self.item) [self handleShortFailure];
 }
 
+- (void)updateIdleTimer
+{
+    BOOL active = self.visible && !self.inBackground && !self.paused && self.item && self.player.rate > 0;
+    [TBUtils setScreenAwake:active && [TBSettings keepScreenOn]];
+}
+
 - (void)tick
 {
     if (self.visible && self.view.window) {
-        [UIApplication sharedApplication].idleTimerDisabled = !self.paused && [TBSettings keepScreenOn];
+        [self updateIdleTimer];
         if (self.player && ((AVPlayerLayer *)self.videoView.layer).player != self.player) {
             ((AVPlayerLayer *)self.videoView.layer).player = self.player;
         }
@@ -693,6 +699,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     [self endFastHold];
     [self applyPlaybackIntent];
     self.pausedBadge.hidden = !self.paused;
+    [self updateIdleTimer];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer
@@ -813,6 +820,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
 - (void)didEnterBackground
 {
     self.inBackground = YES;
+    [self updateIdleTimer];
     [self resetPageTransition];
     [self cancelTap];
     [self endFastHold];

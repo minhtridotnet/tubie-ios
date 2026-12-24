@@ -170,6 +170,8 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         _slider.minimumValue = 0;
         _slider.maximumValue = 1;
         _slider.continuous = YES;
+        UIImage *played = [TBUtils imageWithColor:[t liveColor] size:CGSizeMake(4, 4)];
+        [_slider setMinimumTrackImage:[played stretchableImageWithLeftCapWidth:1 topCapHeight:1] forState:UIControlStateNormal];
         _sponsorTrack = [[UIView alloc] initWithFrame:CGRectZero];
         _sponsorTrack.userInteractionEnabled = NO;
         _sponsorTrack.clipsToBounds = YES;
@@ -372,6 +374,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
 {
     _zoomMode = self.fullscreen && zoomMode ? 1 : 0;
     self.pinchingPicture = NO;
+    self.pinchPictureScale = _zoomMode ? [self fillScale] : 1;
     [self reloadGestureSettings];
     [self setNeedsLayout];
 }
@@ -787,7 +790,6 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     if (gesture.state == UIGestureRecognizerStateBegan) {
         self.pinchingPicture = YES;
         self.pinchPictureScale = self.zoomMode ? fill : 1;
-        self.playerLayer.videoGravity = AVLayerVideoGravityResizeAspect;
         self.videoView.transform = CGAffineTransformMakeScale(self.pinchPictureScale, self.pinchPictureScale);
     } else if (gesture.state == UIGestureRecognizerStateChanged && self.pinchingPicture) {
         self.pinchPictureScale = MAX(1, MIN(fill, (self.zoomMode ? fill : 1) * gesture.scale));
@@ -800,16 +802,11 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         else if (finished && gesture.scale <= 0.88) mode = 0;
         self.pinchingPicture = NO;
         if (exit) { self.zoomMode = 0; [self fullscreenTapped]; return; }
-        [UIView animateWithDuration:0.18 animations:^{
-            CGFloat target = mode ? fill : 1;
-            self.videoView.transform = CGAffineTransformMakeScale(target, target);
-        } completion:^(BOOL completed) {
-            if (!self.pinchingPicture && self.fullscreen) {
-                self.zoomMode = mode;
-                [self setNeedsLayout];
-                [self layoutIfNeeded];
-            }
-        }];
+        _zoomMode = mode;
+        self.pinchPictureScale = mode ? fill : 1;
+        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+            self.videoView.transform = CGAffineTransformMakeScale(self.pinchPictureScale, self.pinchPictureScale);
+        } completion:nil];
     }
 }
 
@@ -1027,10 +1024,13 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     [super layoutSubviews];
     CGRect b = self.bounds;
     self.clipsToBounds = YES;
-    self.videoView.transform = CGAffineTransformIdentity;
-    self.videoView.frame = b;
-    self.playerLayer.videoGravity = self.zoomMode && !self.pinchingPicture ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
-    if (self.pinchingPicture) self.videoView.transform = CGAffineTransformMakeScale(self.pinchPictureScale, self.pinchPictureScale);
+    self.videoView.bounds = b;
+    self.videoView.center = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    if (self.playerLayer.videoGravity != AVLayerVideoGravityResizeAspect)
+        self.playerLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+    CGFloat scale = self.pinchingPicture ? self.pinchPictureScale : (self.zoomMode ? [self fillScale] : 1);
+    CGAffineTransform picture = CGAffineTransformMakeScale(scale, scale);
+    if (!CGAffineTransformEqualToTransform(self.videoView.transform, picture)) self.videoView.transform = picture;
     self.controls.frame = b;
     CGFloat top = self.topInset;
     // (the controls keep clear of the notch's sides and the home indicator; the gradients run to the edges)

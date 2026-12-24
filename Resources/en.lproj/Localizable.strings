@@ -401,3 +401,9 @@
 "Remove from recent searches?" = "Remove from recent searches?";
 "Remove from watch history?" = "Remove from watch history?";
 "Clear watch history?" = "Clear watch history?";
+"Confirm" = "Confirm";
+"Clear recent search history?" = "Clear recent search history?";
+"Clear watch history" = "Clear watch history";
+"No history to delete" = "No history to delete";
+"Deletion complete" = "Deletion complete";
+"Removed locally. Account deletion failed." = "Removed locally. Account deletion failed.";
