@@ -399,6 +399,7 @@
         v.height = d.height;
         v.frameRate = d.frameRate > 0 ? d.frameRate : 30;
         v.bandwidth = d.bitrate + info.dashAudio.bitrate;
+        v.colorDescription = d.colorDescription;
         v.codecs = [NSString stringWithFormat:@"%@,%@", d.codecs ?: @"avc1.4d401f", info.dashAudio.codecs ?: @"mp4a.40.2"];
         v.audioGroup = @"dash";
         v.audioRank = info.dashAudio.audioRank;

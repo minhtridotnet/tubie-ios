@@ -59,6 +59,11 @@ static BOOL TBHasDRMValue(id value)
     return @[@(TBClientVisionOS), @(TBClientIOSProducer), @(TBClientWebEmbedded)];
 }
 
++ (NSString *)nameForClient:(TBClient)client
+{
+    return TBClientConfiguration(client)[@"name"];
+}
+
 + (NSString *)userAgentForClient:(TBClient)client
 {
     return TBClientConfiguration(client)[@"agent"];

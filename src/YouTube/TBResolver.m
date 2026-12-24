@@ -56,6 +56,7 @@ static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
     if (info.progressiveURL.length) {
         TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
         candidate.url = info.progressiveURL; candidate.height = info.progressiveHeight;
+        candidate.codecs = playCodecs;
         candidate.itag = TBResolverInteger(response[@"playItag"]);
         candidate.duration = info.lengthSeconds;
         candidate.audioRank = info.progressiveAudioRank;

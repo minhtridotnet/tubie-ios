@@ -1,5 +1,6 @@
 #import "TBWatchQueue.h"
 #import "TBPlaybackLog.h"
+#import "TBPlaybackStatsView.h"
 #import "TBNowPlaying.h"
 #import "TBPlayerView.h"
 #import "TBMiniPlayer.h"
@@ -232,6 +233,8 @@
 @property (nonatomic) BOOL closing;
 @property (nonatomic) BOOL closeDragging;
 @property (nonatomic) CGRect expansionStartFrame;
+@property (nonatomic) CGRect draggedFrame;
+@property (nonatomic) BOOL hasDraggedFrame;
 @end
 
 @implementation TBMiniPlayer
@@ -373,6 +376,8 @@
 
 - (void)layoutBar
 {
+    // The bar is transformed during a drag. Setting its frame then moves the video twice.
+    if (self.expansionDragging || self.expanding) return;
     CGFloat W = self.container.bounds.size.width, H = self.container.bounds.size.height;
     CGFloat barH = 62, tabBar = 49;
     // the bar sits on the tab bar, which is taller above the home indicator of iOS 11+ (and lower in landscape)
@@ -389,7 +394,8 @@
     self.videoHost.frame = CGRectMake(0, 0, videoW, barH);
     self.spinner.center = self.videoHost.center;
     [self updateProgress];
-    if (self.session.videoSurface.superview == self.videoHost && !self.expansionDragging) self.session.videoSurface.frame = self.videoHost.bounds;
+    if (self.session.videoSurface.superview == self.videoHost && !self.expansionDragging && !self.expanding)
+        self.session.videoSurface.frame = self.videoHost.bounds;
     CGFloat rightX = W;
     self.closeButton.frame = CGRectMake(rightX - 46, (barH - 44) / 2, 44, 44); rightX -= 46;
     self.playButton.frame = CGRectMake(rightX - 46, (barH - 44) / 2, 44, 44); rightX -= 46;
@@ -414,6 +420,7 @@
     };
     self.expanding = NO;
     self.expansionDragging = NO;
+    self.hasDraggedFrame = NO;
     self.closing = self.closeDragging = NO;
     [self buildIfNeeded];
     self.titleLabel.text = session.video.title ?: @"";
@@ -454,6 +461,7 @@
     self.session = nil;
     self.expanding = NO;
     self.expansionDragging = NO;
+    self.hasDraggedFrame = NO;
     self.closing = self.closeDragging = NO;
     self.bar.alpha = 1;
     self.bar.transform = CGAffineTransformIdentity;
@@ -523,6 +531,7 @@
     self.session = nil;
     self.expanding = NO;
     self.expansionDragging = NO;
+    self.hasDraggedFrame = NO;
     self.closing = self.closeDragging = NO;
     self.bar.alpha = 1;
     [self.bar.layer removeAllAnimations];
@@ -643,8 +652,8 @@
     double position = s.player.currentItem ? CMTimeGetSeconds(s.player.currentTime) : s.position;
     if (isfinite(position) && s.pendingSeek < 0 && s.player.currentItem.status != AVPlayerItemStatusFailed) s.position = position;
     [self savePosition];
-    [self prepareExpansion];
     self.expanding = YES;
+    [self prepareExpansion];
     if (!self.onExpand(s)) { [self cancelExpansion]; return; }
     // If UIKit declined the presentation during another transition, let the user tap again.
     __weak TBMiniPlayer *weakSelf = self;
@@ -658,9 +667,11 @@
 {
     UIView *surface = self.session.videoSurface;
     if (!surface || surface.superview == self.container) return;
-    if (CGAffineTransformIsIdentity(self.bar.transform))
+    if (!self.hasDraggedFrame && CGAffineTransformIsIdentity(self.bar.transform))
         self.expansionStartFrame = [self.videoHost convertRect:self.videoHost.bounds toView:self.container];
-    CGRect currentFrame = [surface convertRect:surface.bounds toView:self.container];
+    // A drag moves both the bar and the surface. Preserve the last interpolated
+    // rectangle in container coordinates, independent of a pending bar layout.
+    CGRect currentFrame = self.hasDraggedFrame ? self.draggedFrame : [surface convertRect:surface.bounds toView:self.container];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [self.container addSubview:surface];
@@ -672,8 +683,9 @@
 {
     TBPlaybackSession *session = self.session;
     if (!session) return;
-    self.expansionDragging = NO;
     self.expanding = YES;
+    self.expansionDragging = NO;
+    self.hasDraggedFrame = NO;
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
         session.videoSurface.frame = session.videoSurface.superview == self.container ? self.expansionStartFrame : self.videoHost.bounds;
         self.bar.alpha = 1;
@@ -694,6 +706,7 @@
 {
     if (self.session != session || !view.window) { if (animations) animations(); if (completion) completion(); return; }
     [self prepareExpansion];
+    [view.superview layoutIfNeeded];
     CGRect target = [view convertRect:view.bounds toView:view.window];
     target = [view.window convertRect:target toWindow:self.window];
     target = [self.container convertRect:target fromView:self.window];
@@ -736,6 +749,7 @@
     CGFloat distance = MAX(0, -[gesture translationInView:self.container].y);
     if (gesture.state == UIGestureRecognizerStateBegan) {
         self.expansionDragging = YES;
+        self.hasDraggedFrame = NO;
         self.expansionStartFrame = [self.videoHost convertRect:self.videoHost.bounds toView:self.container];
         self.bar.clipsToBounds = NO;
     } else if (gesture.state == UIGestureRecognizerStateChanged && self.expansionDragging) {
@@ -749,6 +763,8 @@
             from.size.height + (to.size.height - from.size.height) * progress);
         self.bar.transform = CGAffineTransformMakeTranslation(0, progress * (bounds.size.height - from.origin.y));
         // Keep the touch target attached until release. The bar has already moved.
+        self.draggedFrame = frame;
+        self.hasDraggedFrame = YES;
         self.session.videoSurface.frame = [self.videoHost convertRect:frame fromView:self.container];
         self.titleLabel.alpha = self.playButton.alpha = self.closeButton.alpha = 1 - progress;
     } else if (gesture.state == UIGestureRecognizerStateEnded && self.expansionDragging) {
@@ -911,6 +927,8 @@
     session.ended = NO;
     session.wantsToPlay = YES;
     session.loopVideo = NO;
+    session.statsVisible = NO;
+    session.statsPosition = CGPointZero;
     session.manualMP4 = NO;
     session.speedMP4 = NO;
     session.position = 0;
@@ -1003,7 +1021,8 @@
         [self installSource:nil error:TBMakeError(TBErrorNetwork, L(@"Playback failed."))];
         return;
     }
-    TBPlaybackLog(@"Mini-player: refreshing source at %.1f s, attempt %lu", session.position, (unsigned long)session.recoveryAttempts);
+    TBPlaybackLog(@"Mini-player: refreshing source, attempt %lu: %@", (unsigned long)session.recoveryAttempts,
+        TBPlaybackContext(session.player.currentItem, session.source, session.position));
     if (session.pendingSeek < 0) session.pendingSeek = session.source.isLive ? -1 : session.position;
     session.recording = session.source.info.liveBroadcastEnded;
     [self replaceItem:nil];

@@ -408,3 +408,25 @@
 "No history to delete" = "No history to delete";
 "Deletion complete" = "Deletion complete";
 "Removed locally. Account deletion failed." = "Removed locally. Account deletion failed.";
+
+"Stats for Nerds" = "Stats for Nerds";
+"Video ID" = "Video ID";
+"Viewport" = "Viewport";
+"Dropped frames" = "Dropped frames";
+"Current res" = "Current res";
+"Optimal res" = "Optimal res";
+"Volume" = "Volume";
+"Color" = "Color";
+"Audio" = "Audio";
+"Stream / client" = "Stream / client";
+"Connection speed" = "Connection speed";
+"Network activity" = "Network activity";
+"Buffer health" = "Buffer health";
+"Position" = "Position";
+"Date" = "Date";
+"Playing" = "Playing";
+"Paused" = "Paused";
+"Ended" = "Ended";
+"Log file" = "Log file";
+"Loudness" = "Loudness";
+"Buffering" = "Buffering";

@@ -4,6 +4,7 @@
 #import "TBMediaSelection.h"
 #import "TBPlayback.h"
 #import "TBRemux.h"
+#import "TBPlaybackMetrics.h"
 #import <math.h>
 #import <float.h>
 
@@ -12,7 +13,23 @@ static NSData *Box(NSString *type,NSData *payload) {
     NSMutableData *result=[NSMutableData dataWithBytes:&length length:4];
     [result appendData:[type dataUsingEncoding:NSASCIIStringEncoding]];[result appendData:payload];return result;
 }
+static void CheckPlaybackMetrics(void)
+{
+    TBMediaTraffic start = {0, 0, 1}, end = {1024000, 0.5, 1};
+    TBNetworkSample measured = TBMeasureNetwork(start, end, 1, 0);
+    NSCAssert(measured.speedKbps == 16384 && measured.activityKBps == 1000, @"Use active transfer time for speed");
+    TBNetworkSample idle = TBMeasureNetwork(end, end, 1, measured.speedKbps);
+    NSCAssert(idle.activityKBps == 0 && idle.speedKbps == measured.speedKbps, @"Keep the last speed when idle");
+    TBNetworkSample reset = TBMeasureNetwork(end, (TBMediaTraffic){0, 0, 2}, 1, idle.speedKbps);
+    NSCAssert(reset.activityKBps == 0 && reset.speedKbps == 0, @"Reset measurements on a new source");
+    NSCAssert(TBExtendBuffer(10, 12, 15) == 10 && TBExtendBuffer(10, 10, 15) == 15, @"Stop at buffer gaps");
+    NSCAssert(TBExtendBuffer(10, NAN, 30) == 10 && TBExtendBuffer(10, 5, INFINITY) == 10, @"Ignore invalid ranges");
+    NSCAssert(TBGraphLevel(600, 120) == 120 && TBGraphLevel(0, 120) == 0, @"Clamp graph height only");
+    NSCAssert(TBGraphLevel(25000, 50000) == 60 && TBGraphLevel(128, 1024) == 15, @"Scale network graphs consistently");
+}
+
 int main(void) { @autoreleasepool {
+    CheckPlaybackMetrics();
     NSArray *clients = [TBPlayerClient playbackClients];
     NSArray *names = @[@"VISIONOS", @"IOS_PRODUCER", @"WEB_EMBEDDED_PLAYER"];
     NSArray *versions = @[@"1.02", @"0.147.945", @"2.20260708.00.00"];

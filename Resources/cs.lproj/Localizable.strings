@@ -447,3 +447,25 @@
 "No history to delete" = "Žádná historie k odstranění";
 "Deletion complete" = "Odstranění dokončeno";
 "Removed locally. Account deletion failed." = "Místní záznam byl odstraněn. Odstranění z účtu selhalo.";
+
+"Stats for Nerds" = "Statistiky pro nerdy";
+"Video ID" = "ID videa";
+"Viewport" = "Zobrazovací plocha";
+"Dropped frames" = "Vynechané snímky";
+"Current res" = "Aktuální rozlišení";
+"Optimal res" = "Optimální rozlišení";
+"Volume" = "Hlasitost";
+"Color" = "Barva";
+"Audio" = "Zvuk";
+"Stream / client" = "Stream / klient";
+"Connection speed" = "Rychlost připojení";
+"Network activity" = "Síťový provoz";
+"Buffer health" = "Délka vyrovnávací paměti";
+"Position" = "Pozice";
+"Date" = "Datum";
+"Playing" = "Přehrává se";
+"Paused" = "Pozastaveno";
+"Ended" = "Ukončeno";
+"Log file" = "Soubor protokolu";
+"Loudness" = "Hlasitost nahrávky";
+"Buffering" = "Načítání do paměti";

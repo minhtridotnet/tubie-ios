@@ -276,6 +276,7 @@ static NSDictionary *TBParseAttributes(NSString *list)
             TBVariant *v = [[TBVariant alloc] init];
             v.url = url.absoluteString;
             v.codecs = pending[@"CODECS"] ?: @"";
+            v.colorDescription = pending[@"VIDEO-RANGE"];
             v.bandwidth = [pending[@"BANDWIDTH"] integerValue];
             v.frameRate = [pending[@"FRAME-RATE"] doubleValue];
             v.audioGroup = pending[@"AUDIO"];

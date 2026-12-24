@@ -15,7 +15,9 @@
 @property (nonatomic, strong) TBHTTPTask *channelTask;
 @property (nonatomic, strong) TBHTTPTask *accountTask;
 @property (nonatomic, strong) UIView *header;
-@property (nonatomic, strong) TBImageView *banner;
+@property (nonatomic, strong) UIImageView *banner;
+@property (nonatomic, strong) id bannerToken;
+@property (nonatomic, copy) NSString *bannerURL;
 @property (nonatomic, strong) TBImageView *avatar;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *detailLabel;
@@ -41,6 +43,7 @@
 
 - (void)dealloc
 {
+    if (_bannerToken) [[TBImageLoader shared] cancelToken:_bannerToken];
     [_channelTask cancel];
     [_accountTask cancel];
 }
@@ -59,12 +62,13 @@
 - (void)buildHeader
 {
     self.header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 200)];
-    self.banner = [[TBImageView alloc] initWithFrame:CGRectZero];
-    self.banner.contentMode = UIViewContentModeScaleAspectFill;
-    self.banner.clipsToBounds = YES;
-    self.banner.channelArtwork = YES;
-    self.banner.maxPixels = TBChannelBannerWidth();
-    [self.header addSubview:self.banner];
+    if (![TBUtils deviceIsOldGeneration]) {
+        self.banner = [[UIImageView alloc] initWithFrame:CGRectZero];
+        self.banner.hidden = YES;
+        self.banner.contentMode = UIViewContentModeScaleAspectFill;
+        self.banner.clipsToBounds = YES;
+        [self.header addSubview:self.banner];
+    }
     self.avatar = [[TBImageView alloc] initWithFrame:CGRectZero];
     self.avatar.contentMode = UIViewContentModeScaleAspectFill;
     self.avatar.clipsToBounds = YES;
@@ -131,10 +135,30 @@
     self.detailLabel.text = [parts componentsJoinedByString:@" · "];
     [self.descriptionLabel setText:c.descriptionText ?: @"" knownLinks:nil];
     [self.avatar setImageURL:c.avatarURL placeholder:[[TBTheme shared] avatarPlaceholderWithSize:80]];
-    [self.banner setImageURL:c.bannerURL placeholder:nil];
-    self.banner.hidden = !c.bannerURL.length;
+    [self loadBanner:c.bannerURL];
     self.title = c.title.length ? c.title : self.title;
     [self updateSubscribeButton];
+}
+
+- (void)loadBanner:(NSString *)url
+{
+    if (!self.banner || [self.bannerURL isEqualToString:url]) return;
+    TBImageLoader *loader = [TBImageLoader shared];
+    if (self.bannerToken) [loader cancelToken:self.bannerToken];
+    self.bannerToken = nil;
+    self.bannerURL = url;
+    self.banner.image = nil;
+    self.banner.hidden = YES;
+    if (!url.length) return;
+    __weak TBChannelViewController *weakSelf = self;
+    self.bannerToken = [loader loadArtwork:url maxPixels:TBChannelBannerWidth() completion:^(UIImage *image) {
+        TBChannelViewController *s = weakSelf;
+        if (!s || ![s.bannerURL isEqualToString:url]) return;
+        s.bannerToken = nil;
+        s.banner.image = image;
+        s.banner.hidden = !image;
+        [s.view setNeedsLayout];
+    }];
 }
 
 - (void)updateSubscribeButton
@@ -159,7 +183,7 @@
     CGFloat w = self.view.bounds.size.width;
     if (w <= 0) return;
     BOOL wide = w >= 500;
-    CGFloat bannerH = self.banner.hidden ? 0 : floor(w / 6.2);
+    CGFloat bannerH = !self.banner || self.banner.hidden ? 0 : floor(w / 6.2);
     CGFloat avatarSize = wide ? 88 : 64;
     CGFloat pad = 12;
     self.banner.frame = CGRectMake(0, 0, w, bannerH);

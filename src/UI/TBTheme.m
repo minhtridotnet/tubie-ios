@@ -646,12 +646,14 @@ static UIImage *TBDrawImage(CGSize size, void (^draw)(CGContextRef ctx))
     return [self cachedImage:@"replay" builder:^UIImage *{
         return TBDrawImage(CGSizeMake(30, 30), ^(CGContextRef ctx) {
             CGPoint center = CGPointMake(15, 15);
+            // The bottom tangent points left. Both edges of the ring meet the arrow base.
             UIBezierPath *arrow = [UIBezierPath bezierPath];
-            [arrow addArcWithCenter:center radius:11.5 startAngle:-M_PI_2 endAngle:M_PI * 1.23 clockwise:YES];
-            [arrow addArcWithCenter:center radius:8.5 startAngle:M_PI * 1.23 endAngle:-M_PI_2 clockwise:NO];
-            [arrow addLineToPoint:CGPointMake(15, 10)];
-            [arrow addLineToPoint:CGPointMake(22, 5)];
-            [arrow addLineToPoint:CGPointMake(15, 0)];
+            [arrow addArcWithCenter:center radius:11.5 startAngle:-M_PI * 0.75 endAngle:M_PI_2 clockwise:YES];
+            [arrow addLineToPoint:CGPointMake(15, 29.5)];
+            [arrow addLineToPoint:CGPointMake(8, 25)];
+            [arrow addLineToPoint:CGPointMake(15, 20.5)];
+            [arrow addLineToPoint:CGPointMake(15, 23.5)];
+            [arrow addArcWithCenter:center radius:8.5 startAngle:M_PI_2 endAngle:-M_PI * 0.75 clockwise:NO];
             [arrow closePath];
             [[UIColor whiteColor] setFill];
             [arrow fill];

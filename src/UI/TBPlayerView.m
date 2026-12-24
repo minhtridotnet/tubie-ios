@@ -1,4 +1,5 @@
 #import "TBPlayerView.h"
+#import "TBPlaybackStatsView.h"
 #import "TBTheme.h"
 #import "TBExtras.h"
 #import <QuartzCore/QuartzCore.h>
@@ -856,7 +857,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch
 {
     for (UIView *v = touch.view; v && v != self; v = v.superview) {
-        if ([v isKindOfClass:[UIControl class]]) return NO;
+        if (v == self.statsView || [v isKindOfClass:[UIControl class]]) return NO;
     }
     if (gestureRecognizer != self.singleTap) {
         if (!self.advancedGesturesEnabled) return NO;
@@ -1031,6 +1032,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     CGAffineTransform picture = CGAffineTransformMakeScale(scale, scale);
     if (!CGAffineTransformEqualToTransform(self.videoView.transform, picture)) self.videoView.transform = picture;
     self.controls.frame = b;
+    [self.statsView placeInPlayer:self];
     CGFloat top = self.topInset;
     // (the controls keep clear of the notch's sides and the home indicator; the gradients run to the edges)
     CGFloat left = self.safeInsets.left, right = self.safeInsets.right, bottom = self.safeInsets.bottom;
@@ -1051,7 +1053,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     }
     CGFloat textEnd = b.size.width - right - 8;
     if (!self.settingsButton.hidden) {
-        self.settingsButton.frame = CGRectMake(textEnd - 40, top + 2, 40, 40);
+        self.settingsButton.frame = CGRectMake(textEnd - 36, top + 2, 40, 40);
         textEnd -= 46;
     }
     CGFloat textW = MAX(0, textEnd - 8 - textX);

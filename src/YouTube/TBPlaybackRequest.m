@@ -582,6 +582,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     if (info.statusReason.length) TBPlaybackLog(@"Player %@ reason: %@", self.videoId, info.statusReason);
     if (!info) { [self askNextClient]; return; }
     info.sourceIdentifier = [NSString stringWithFormat:@"client:%ld", (long)client];
+    info.clientName = [TBPlayerClient nameForClient:client];
     if (info.hasAlternativeAudio && info.bestAudioRank == TBAudioOriginal) self.seekingOriginal = YES;
     BOOL recording = TBOnDemandInfo(info);
     if (info.liveBroadcastEnded || (self.knownLive && recording && info.lengthSeconds > 0 && [info.status isEqualToString:@"OK"]))

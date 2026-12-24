@@ -10,6 +10,7 @@
 @property (nonatomic, strong) NSArray *rows;
 @property (nonatomic, strong) UIDocumentInteractionController *document;
 @property (nonatomic, copy) NSString *snapshot;
+@property (nonatomic, strong) UITextView *deviceDetails;
 @end
 
 @implementation TBDiagnosticsViewController
@@ -29,6 +30,14 @@
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.rowHeight = 66;
+    self.deviceDetails = [[UITextView alloc] initWithFrame:CGRectZero];
+    self.deviceDetails.editable = NO;
+    self.deviceDetails.scrollEnabled = NO;
+    self.deviceDetails.font = [UIFont fontWithName:@"Courier" size:12];
+    self.deviceDetails.backgroundColor = [[TBTheme shared] cardColor];
+    self.deviceDetails.textColor = [[TBTheme shared] primaryTextColor];
+    self.deviceDetails.text = [NSString stringWithFormat:@"%@\n%@: %@", [self deviceSummary], L(@"Log file"), TBPlaybackLogPath()];
+    self.tableView.tableHeaderView = self.deviceDetails;
     self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     [[TBTheme shared] applyToTableView:self.tableView];
     [self.view addSubview:self.tableView];
@@ -48,6 +57,21 @@
     CGRect b = self.view.bounds;
     self.searchBar.frame = CGRectMake(0, 0, b.size.width, 44);
     self.tableView.frame = CGRectMake(0, 44, b.size.width, MAX(0, b.size.height - 44));
+    CGFloat width = b.size.width;
+    CGFloat height = ceil([self.deviceDetails.text sizeWithFont:self.deviceDetails.font
+        constrainedToSize:CGSizeMake(MAX(1, width - 24), CGFLOAT_MAX)].height) + 24;
+    CGRect frame = CGRectMake(0, 0, width, height);
+    if (!CGRectEqualToRect(self.deviceDetails.frame, frame)) {
+        self.deviceDetails.frame = frame;
+        self.tableView.tableHeaderView = self.deviceDetails;
+    }
+}
+
+- (NSString *)deviceSummary
+{
+    return [NSString stringWithFormat:@"Tubie %@ • %@ • iOS %@\n%lu MB RAM • %.2f×",
+        [TBUtils appVersion], [TBUtils deviceModel], [UIDevice currentDevice].systemVersion,
+        (unsigned long)[TBUtils physicalMemoryMB], [TBUtils screenScale]];
 }
 
 - (void)refresh
@@ -118,7 +142,7 @@
     if (index == sheet.cancelButtonIndex || index < 0) return;
     if (index == sheet.destructiveButtonIndex) { TBPlaybackLogClear(); [self refresh]; return; }
     if (index == 1) { [self refresh]; return; }
-    NSString *logs = TBPlaybackLogSnapshot();
+    NSString *logs = [NSString stringWithFormat:@"%@\n\n%@", [self deviceSummary], TBPlaybackLogSnapshot()];
     if (index == 2) {
         [UIPasteboard generalPasteboard].string = logs;
         [TBUtils alertWithTitle:L(@"Diagnostics") message:L(@"Logs copied to the clipboard.")];

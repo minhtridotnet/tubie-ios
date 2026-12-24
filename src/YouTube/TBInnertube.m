@@ -6,6 +6,7 @@
 #import "TBResolver.h"
 #import "TBMediaSelection.h"
 #import "TBCommentAttachment.h"
+#include <math.h>
 
 NSString * const TBSearchFilterVideos    = @"EgIQAQ%3D%3D";
 NSString * const TBSearchFilterChannels  = @"EgIQAg%3D%3D";
@@ -759,7 +760,7 @@ static NSString *TBCommentCountLabel(NSString *text)
         if (!c.channelId.length) c.channelId = TBStr(old[@"channelId"]);
         if (!c.title.length) c.title = TBText(old[@"title"]);
         if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(old[@"avatar"], TBChannelArtworkWidth(160));
-        c.bannerURL = TBArtworkURL(old[@"banner"], TBChannelBannerWidth());
+        if (![TBUtils deviceIsOldGeneration]) c.bannerURL = TBArtworkURL(old[@"banner"], TBChannelBannerWidth());
         c.subscribersText = TBText(old[@"subscriberCountText"]);
         c.videoCountText = TBText(old[@"videosCountText"]);
         if (!c.handle.length) c.handle = TBText(old[@"channelHandleText"]);
@@ -768,7 +769,12 @@ static NSString *TBCommentCountLabel(NSString *text)
     if (page) {
         if (!c.title.length) c.title = TBStr(TBDict(header[@"pageHeaderRenderer"])[@"pageTitle"]);
         if (!c.avatarURL.length) c.avatarURL = TBArtworkURL(TBFindFirst(page[@"image"], @"avatarViewModel"), TBChannelArtworkWidth(160));
-        c.bannerURL = TBArtworkURL(TBFindFirst(page[@"banner"], @"image"), TBChannelBannerWidth()) ?: c.bannerURL;
+        if (![TBUtils deviceIsOldGeneration]) {
+            id banner = page[@"banner"];
+            NSInteger width = TBChannelBannerWidth();
+            c.bannerURL = TBArtworkURL(banner, width) ?: TBArtworkURL(TBFindFirst(banner, @"image"), width)
+                ?: TBArtworkURL(TBFindFirst(banner, @"imageViewModel"), width) ?: c.bannerURL;
+        }
         NSArray *rows = TBArr(TBDict(TBDict(page[@"metadata"])[@"contentMetadataViewModel"])[@"metadataRows"]);
         for (id row in rows) {
             for (id part in TBArr(TBDict(row)[@"metadataParts"])) {
@@ -1361,6 +1367,19 @@ static NSString *TBCommentCountLabel(NSString *text)
 
 #pragma mark - Player
 
+static NSString *TBFormatColor(NSDictionary *format)
+{
+    NSDictionary *color = TBDict(format[@"colorInfo"]);
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *key in @[@"primaries", @"transferCharacteristics", @"matrixCoefficients"]) {
+        NSString *value = TBStr(color[key]);
+        if (!value.length) continue;
+        NSString *name = [[value componentsSeparatedByString:@"_"] lastObject];
+        if (name.length && ![parts containsObject:name]) [parts addObject:name];
+    }
+    return [parts componentsJoinedByString:@" / "];
+}
+
 static NSString *TBGenerateCPN(void)
 {
     const char chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
@@ -1394,6 +1413,9 @@ static NSString *TBGenerateCPN(void)
     info.playbackUrl = TBStr(TBDict(tracking[@"videostatsPlaybackUrl"])[@"baseUrl"]);
     info.watchtimeUrl = TBStr(TBDict(tracking[@"videostatsWatchtimeUrl"])[@"baseUrl"]);
     info.cpn = TBGenerateCPN();
+    NSDictionary *audioConfig = TBDict(TBDict(response[@"playerConfig"])[@"audioConfig"]);
+    NSNumber *loudness = audioConfig[@"loudnessDb"];
+    if ([loudness isKindOfClass:[NSNumber class]] && isfinite(loudness.doubleValue)) info.loudnessDB = loudness;
 
     info.viewCount = (long long)TBDbl(details[@"viewCount"]);
     info.shortDescription = TBStr(details[@"shortDescription"]);
@@ -1411,6 +1433,10 @@ static NSString *TBGenerateCPN(void)
         TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
         candidate.url = [TBPlayerClient directURLForFormat:format];
         candidate.itag = TBInt(format[@"itag"]);
+        candidate.width = TBInt(format[@"width"]);
+        candidate.frameRate = TBDbl(format[@"fps"]);
+        candidate.codecs = [TBMediaSelection codecsFromMIME:TBStr(format[@"mimeType"])];
+        candidate.colorDescription = TBFormatColor(format);
         candidate.height = [TBPlayerClient progressiveHeightForFormat:format];
         candidate.duration = TBDbl(format[@"approxDurationMs"]) / 1000.0;
         candidate.languageCode = TBStr(TBDict(format[@"audioTrack"])[@"languageCode"]);
@@ -1443,6 +1469,7 @@ static NSString *TBGenerateCPN(void)
         d.url = url;
         d.isAudio = audio;
         d.codecs = codecs;
+        d.colorDescription = TBFormatColor(format);
         d.width = TBInt(format[@"width"]);
         d.height = TBInt(format[@"height"]);
         d.frameRate = TBDbl(format[@"fps"]);

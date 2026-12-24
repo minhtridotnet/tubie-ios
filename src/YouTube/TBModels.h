@@ -106,6 +106,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 
 // One rendition of an HLS master playlist
 @interface TBVariant : NSObject
+@property (nonatomic, copy) NSString *colorDescription;
 @property (nonatomic, copy) NSString *url;                  // the media playlist
 @property (nonatomic) NSInteger width;
 @property (nonatomic) NSInteger height;
@@ -127,6 +128,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 // One of YouTube's adaptive ("DASH") MP4 files: a single track in a fragmented MP4 with a sidx index, fetched by
 // byte ranges. The media proxy turns its fragments into MPEG-TS (video) or packed AAC (audio) for the player.
 @interface TBDashFormat : NSObject
+@property (nonatomic, copy) NSString *colorDescription;
 @property (nonatomic, copy) NSString *languageCode;
 @property (nonatomic) NSInteger itag;
 @property (nonatomic, copy) NSString *url;
@@ -165,6 +167,10 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @end
 
 @interface TBProgressiveFormat : NSObject
+@property (nonatomic, copy) NSString *codecs;
+@property (nonatomic, copy) NSString *colorDescription;
+@property (nonatomic) NSInteger width;
+@property (nonatomic) double frameRate;
 @property (nonatomic, copy) NSString *languageCode;
 @property (nonatomic, copy) NSString *audioTrackName;
 @property (nonatomic, copy) NSString *url;
@@ -177,6 +183,8 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 
 // The player response of a video, reduced
 @interface TBPlayerInfo : NSObject
+@property (nonatomic, copy) NSString *clientName;
+@property (nonatomic, strong) NSNumber *loudnessDB;
 @property (nonatomic, copy) NSString *videoId;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *author;

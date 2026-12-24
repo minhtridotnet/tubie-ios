@@ -391,3 +391,25 @@
 "No history to delete" = "Không có lịch sử để xóa";
 "Deletion complete" = "Đã xóa xong";
 "Removed locally. Account deletion failed." = "Đã xóa trên thiết bị. Không thể xóa khỏi tài khoản.";
+
+"Stats for Nerds" = "Thống kê chuyên sâu";
+"Video ID" = "ID video";
+"Viewport" = "Khung hiển thị";
+"Dropped frames" = "Khung hình bị rớt";
+"Current res" = "Độ phân giải hiện tại";
+"Optimal res" = "Độ phân giải tối ưu";
+"Volume" = "Âm lượng";
+"Color" = "Màu sắc";
+"Audio" = "Âm thanh";
+"Stream / client" = "Luồng / máy khách";
+"Connection speed" = "Tốc độ kết nối";
+"Network activity" = "Lưu lượng mạng";
+"Buffer health" = "Bộ đệm";
+"Position" = "Vị trí";
+"Date" = "Ngày giờ";
+"Playing" = "Đang phát";
+"Paused" = "Đã tạm dừng";
+"Ended" = "Đã kết thúc";
+"Log file" = "Tệp nhật ký";
+"Loudness" = "Độ lớn âm thanh";
+"Buffering" = "Đang tải bộ đệm";

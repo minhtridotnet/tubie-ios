@@ -1,7 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 
-@class TBPlayerView;
+@class TBPlayerView, TBPlaybackStatsView;
 CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 
 @protocol TBPlayerViewDelegate <NSObject>
@@ -29,6 +29,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 
 @property (nonatomic, weak) id<TBPlayerViewDelegate> delegate;
 @property (nonatomic, strong) AVPlayer *player;
+@property (nonatomic, strong) TBPlaybackStatsView *statsView;
 @property (nonatomic, readonly) AVPlayerLayer *playerLayer;
 // Move the actual player-backed view between the watch screen and mini player without detaching its player.
 - (UIView *)takeVideoSurface;
@@ -66,6 +67,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 // Off by default (shorts keep their own swipe); the watch screen turns it on.
 @property (nonatomic) BOOL advancedGesturesEnabled;
 - (void)reloadGestureSettings;
+- (CGFloat)systemVolume;
 - (void)checkSystemVolume;
 - (void)startVolumeObservation;
 - (void)stopVolumeObservation;

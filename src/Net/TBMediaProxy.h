@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "TBModels.h"
+#import "TBPlaybackMetrics.h"
 
 // The media player of iOS 6 (AVPlayer) loads streams with the system's own network stack, which cannot talk to
 // YouTube's servers: they only accept current TLS ciphers. This small HTTP server on 127.0.0.1 hands the stream to
@@ -43,7 +44,9 @@
 // When the player last asked for anything (a player that stopped asking has given up)
 @property (atomic, readonly) NSTimeInterval lastRequestTime;
 
-// A new playback: forgets the ad state
+- (TBMediaTraffic)mediaTraffic;
+
+// A new playback: forgets the ad state and starts a new measurement epoch.
 - (void)resetPlaybackState;
 
 // What was served since the start, by content type ("video/MP2T: 12 (4.1 MB), audio/aac: 12 (0.6 MB)") - for the

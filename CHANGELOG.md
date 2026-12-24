@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.12 (25/12/2026)
+
+- Add Stats for Nerds to Playback settings with live connection speed, network activity and buffer graphs.
+- Show device details and the active log path in Diagnostics. Include playback context in failure and retry logs.
+- Smooth the mini-player expansion, redraw the replay icon and adjust the playback settings button.
+- Restore channel banners on A5 and newer devices.
+
 ## 0.5.11 (25/12/2026)
 
 - Restore the comments header and Back button, move parsing off the main thread and reduce layout work during playback.

@@ -14,7 +14,7 @@ static dispatch_queue_t TBLogQueue(void)
     return queue;
 }
 
-static NSString *TBLogPath(void)
+NSString *TBPlaybackLogPath(void)
 {
 #if TARGET_OS_IPHONE
     NSString *directory = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
@@ -51,7 +51,7 @@ void TBPlaybackLog(NSString *format, ...)
     NSDate *timestamp = [NSDate date];
     dispatch_async(TBLogQueue(), ^{
         @autoreleasepool {
-            NSString *path = TBLogPath();
+            NSString *path = TBPlaybackLogPath();
             NSData *entry = [[NSString stringWithFormat:@"%@ %@\n", timestamp, line] dataUsingEncoding:NSUTF8StringEncoding];
             if (!entry.length) return;
             NSFileManager *manager = [NSFileManager defaultManager];
@@ -84,7 +84,7 @@ NSString *TBPlaybackLogSnapshot(void)
 {
     __block NSString *snapshot;
     dispatch_sync(TBLogQueue(), ^{
-        snapshot = [NSString stringWithContentsOfFile:TBLogPath() encoding:NSUTF8StringEncoding error:NULL];
+        snapshot = [NSString stringWithContentsOfFile:TBPlaybackLogPath() encoding:NSUTF8StringEncoding error:NULL];
     });
     return snapshot ?: @"";
 }
@@ -92,6 +92,6 @@ NSString *TBPlaybackLogSnapshot(void)
 void TBPlaybackLogClear(void)
 {
     dispatch_sync(TBLogQueue(), ^{
-        [[NSFileManager defaultManager] removeItemAtPath:TBLogPath() error:NULL];
+        [[NSFileManager defaultManager] removeItemAtPath:TBPlaybackLogPath() error:NULL];
     });
 }

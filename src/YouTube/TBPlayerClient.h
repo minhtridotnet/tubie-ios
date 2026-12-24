@@ -13,6 +13,7 @@ typedef NS_ENUM(NSInteger, TBClient) {
 // Playback profiles and direct media selection are Foundation-only so the host fixtures can exercise them.
 @interface TBPlayerClient : NSObject
 + (NSArray *)playbackClients;
++ (NSString *)nameForClient:(TBClient)client;
 + (NSString *)userAgentForClient:(TBClient)client;
 + (NSDictionary *)contextForClient:(TBClient)client language:(NSString *)language region:(NSString *)region;
 + (NSDictionary *)headersForClient:(TBClient)client language:(NSString *)language;
