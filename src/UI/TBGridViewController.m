@@ -391,7 +391,7 @@ static NSMutableDictionary *TBGridAvatarRequests;
     if (oldCount && count && self.pageSize) {
         NSMutableArray *paths = [NSMutableArray arrayWithCapacity:count];
         for (NSUInteger i = 0; i < count; i++)
-            [paths addObject:[NSIndexPath indexPathForItem:oldCount + i inSection:0]];
+            [paths addObject:[NSIndexPath indexPathForRow:oldCount + i inSection:0]];
         [self.collectionView insertItemsAtIndexPaths:paths];
     } else if (!oldCount || !self.pageSize) [self.collectionView reloadData];
     else [self.layout invalidateLayout];
