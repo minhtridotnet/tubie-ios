@@ -39,8 +39,8 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant);
 + (TBHTTPTask *)recordingForVideo:(NSString *)videoId preferProgressive:(BOOL)preferProgressive
                       excluding:(NSSet *)failedSelections completion:(void (^)(TBPlaybackSource *source, NSError *error))completion;
 
-// A URL for AVPlayer through the media proxy. quality: TBQualityAuto or a height ("720"); `chosen` receives the
-// rendition when one was picked (nil = the player switches by itself), `title` what the quality button shows.
+// A URL for AVPlayer through the media proxy. quality: TBQualityAuto, a height ("720") or a rate ("720p30"); `chosen` receives the
+// rendition when one was picked (nil = Auto), `title` what the quality button shows.
 + (NSURL *)playerURLForSource:(TBPlaybackSource *)source quality:(NSString *)quality chosen:(TBVariant **)chosen title:(NSString **)title;
 // The same, with progressive YES taking the source's MP4 even when it has HLS renditions.
 + (NSURL *)playerURLForSource:(TBPlaybackSource *)source quality:(NSString *)quality progressive:(BOOL)progressive chosen:(TBVariant **)chosen title:(NSString **)title;
@@ -49,7 +49,8 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant);
 + (TBHTTPTask *)progressiveForVideo:(NSString *)videoId minimumAudioRank:(TBAudioRank)minimumAudioRank
                        completion:(void (^)(NSString *url, NSInteger height, NSString *userAgent, NSError *error))completion;
 
-// Device limits: the iPad 2 / iPhone 4S decode 1080p30 (and 720p60); the iPhone 4 and older 720p30
+// Device limits: hardware limits independent of the automatic quality cap
++ (TBVariant *)variantFrom:(NSArray *)variants forQuality:(NSString *)quality;
 + (BOOL)deviceCanPlay:(TBVariant *)variant;
 + (NSArray *)variantsFromMaster:(NSString *)text baseURL:(NSURL *)base audioRenditions:(NSArray **)renditions;
 

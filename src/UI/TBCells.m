@@ -8,6 +8,11 @@
 #import "TBSettings.h"
 #import <QuartzCore/QuartzCore.h>
 
+static NSInteger TBCompactThumbnailWidth(void)
+{
+    return [TBSettings thumbnailQuality] == 0 ? 120 : 320;
+}
+
 static const CGFloat kCardPad = 8;
 static const CGFloat kCardTextHeight = 64;
 static const CGFloat kRowHeight = 92;
@@ -154,6 +159,13 @@ static const CGFloat kRowThumbWidth = 136;
     if (self.showsAvatar) [self.avatar setImageURL:url placeholder:[[TBTheme shared] avatarPlaceholderWithSize:28]];
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    [self.thumbnail setImageURL:nil placeholder:nil];
+    [self.avatar setImageURL:nil placeholder:nil];
+}
+
 - (void)configureWithVideo:(TBVideo *)video asCard:(BOOL)card
 {
     TBTheme *t = [TBTheme shared];
@@ -163,7 +175,9 @@ static const CGFloat kRowThumbWidth = 136;
     self.showsAvatar = card && (TBIsPad() || video.channelAvatarURL.length > 0);
     self.avatar.hidden = !self.showsAvatar;
     if (self.showsAvatar) [self setChannelAvatar:video.channelAvatarURL];
-    NSString *thumb = card ? [video thumbnailURLForWidth:[TBUtils screenScale] > 1.5 ? 640 : 480] : [video thumbnailURLForWidth:320];
+    NSInteger width = card ? ([TBUtils screenScale] > 1.5 ? 640 : 480) : (self.compactHome ? TBCompactThumbnailWidth() : 320);
+    self.thumbnail.maxPixels = card ? 640 : width;
+    NSString *thumb = [video thumbnailURLForWidth:width];
     if (!video.videoId.length) thumb = video.thumbnailURL;
     [self.thumbnail setImageURL:thumb placeholder:[t thumbnailPlaceholder]];
     // (a short among ordinary videos says so where the length would be)
@@ -302,6 +316,12 @@ static const CGFloat kRowThumbWidth = 136;
     self.thumbnail.alpha = highlighted ? 0.7 : 1.0;
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    [self.thumbnail setImageURL:nil placeholder:nil];
+}
+
 - (void)configureWithVideo:(TBVideo *)video
 {
     // hqdefault (16 KB) has the upright picture in its middle, between black bars that the aspect-fill crops away;
@@ -309,7 +329,8 @@ static const CGFloat kRowThumbWidth = 136;
     NSString *url = video.videoId.length ? [video thumbnailURLForWidth:480] : video.thumbnailURL;
     [self.thumbnail setImageURL:url fallback:video.thumbnailURL placeholder:[[TBTheme shared] thumbnailPlaceholder]];
     self.titleLabel.text = video.title ?: @"";
-    self.viewsLabel.text = video.viewsText ?: @"";
+    self.viewsLabel.text = video.viewsText.length ? video.viewsText : (video.viewCount > 0 ?
+        [NSString stringWithFormat:L(@"%@ views"), [TBUtils formatCount:(NSInteger)MIN(video.viewCount, (long long)NSIntegerMax)]] : @"");
 }
 
 - (void)layoutSubviews
@@ -531,11 +552,17 @@ static const CGFloat kRowThumbWidth = 136;
 
 - (void)configureWithVideo:(TBVideo *)video
 {
+    [self configureWithVideo:video related:NO];
+}
+
+- (void)configureWithVideo:(TBVideo *)video related:(BOOL)related
+{
     [self clearRelatedDetails];
     [self applyTheme];
     TBTheme *t = [TBTheme shared];
-    self.thumbnail.maxPixels = 320;
-    [self.thumbnail setImageURL:[video thumbnailURLForWidth:320] fallback:video.thumbnailURL placeholder:[t thumbnailPlaceholder]];
+    NSInteger width = related ? TBCompactThumbnailWidth() : 320;
+    self.thumbnail.maxPixels = width;
+    [self.thumbnail setImageURL:[video thumbnailURLForWidth:width] fallback:video.thumbnailURL placeholder:[t thumbnailPlaceholder]];
     [self.lengthPill setText:video.isLive ? L(@"LIVE") : video.lengthText image:video.isLive ? [t pillImageWithColor:[t liveColor]] : [t darkPillImage]];
     self.titleLabel.text = video.title.length ? video.title : L(@"Untitled");
     self.metaLabel.text = [video metaText];
@@ -546,7 +573,7 @@ static const CGFloat kRowThumbWidth = 136;
 
 - (void)configureWithRelatedVideo:(TBVideo *)video
 {
-    [self configureWithVideo:video];
+    [self configureWithVideo:video related:YES];
     if (!self.channelLabel) {
         self.channelLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         self.channelLabel.font = self.metaLabel.font;

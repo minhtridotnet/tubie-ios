@@ -45,6 +45,9 @@
 @property (atomic, readonly) NSTimeInterval lastRequestTime;
 
 - (TBMediaTraffic)mediaTraffic;
+- (void)registerPlaylist:(NSString *)url audio:(BOOL)audio;
+- (void)resetBufferEstimate;
+- (double)estimatedBufferAt:(double)position separateAudio:(BOOL)separateAudio;
 
 // A new playback: forgets the ad state and starts a new measurement epoch.
 - (void)resetPlaybackState;

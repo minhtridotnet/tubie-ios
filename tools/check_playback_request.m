@@ -1,4 +1,5 @@
 #import "TBWatchQueue.h"
+#import "TBShortMetadata.h"
 #import "TBPlaybackLog.h"
 #import "TBDeviceFlow.h"
 #import <Foundation/Foundation.h>
@@ -164,9 +165,29 @@ static TBPlayerInfo *IndexedRecording(void)
     return info;
 }
 
+static void CheckShorts(void)
+{
+    NSCAssert(TBShortPageSize(YES) == 18 && TBShortPageSize(NO) == 9, @"Initial Shorts counts");
+    NSMutableArray *buffer = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 22; i++) [buffer addObject:@(i)];
+    NSArray *firstPage = TBShortPage(buffer, TBShortPageSize(NO));
+    NSArray *nextPage = TBShortPage(buffer, TBShortPageSize(NO));
+    NSCAssert(firstPage.count == 9 && nextPage.count == 9 && buffer.count == 4, @"Retain surplus Shorts");
+    NSCAssert([nextPage.firstObject integerValue] == 9 && [TBShortPage(buffer, 9) count] == 4, @"Ordered final page");
+    NSDictionary *lockup = @{@"overlayMetadata": @{@"secondaryText": @{@"content": @"12K views"}}};
+    NSDictionary *renderer = @{@"shortViewCountText": @{@"runs": @[@{@"text": @"12K"}, @{@"text": @" views"}]}};
+    NSCAssert([TBShortCountText(lockup) isEqualToString:TBShortCountText(renderer)], @"Shorts view text");
+    TBVideo *known = QueueVideo(@"known");
+    known.viewCount = 12000;
+    TBVideo *cached = QueueVideo(@"known"), *unknown = QueueVideo(@"missing");
+    TBApplyShortCounts(@[known, cached, unknown]);
+    NSCAssert(cached.viewCount == 12000 && unknown.viewCount == 0 && !unknown.viewsText.length, @"Cache only known counts");
+}
+
 int main(void)
 {
     @autoreleasepool {
+        CheckShorts();
         NSDictionary *customFields = TBDeviceTokenFields(@"test-id", @"test-secret", @"test-code", YES);
         NSCAssert([customFields[@"device_code"] isEqual:@"test-code"] && !customFields[@"code"], @"Use the limited-input device_code field");
         NSCAssert([customFields[@"grant_type"] isEqual:@"urn:ietf:params:oauth:grant-type:device_code"], @"Use the Google device grant");

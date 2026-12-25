@@ -65,6 +65,7 @@ static void *TBVolumeContext = &TBVolumeContext;
 @property (nonatomic) CGFloat pinchPictureScale;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
 @property (nonatomic, strong) UIPanGestureRecognizer *minimizePan;
+@property (nonatomic, strong) UIPanGestureRecognizer *fullscreenPan;
 @property (nonatomic, strong) UILongPressGestureRecognizer *hold;
 @property (nonatomic) BOOL holdActive;               // a finger is held on the picture and the video runs at 2x
 @property (nonatomic, strong) NSArray *chapterFractions;
@@ -282,6 +283,11 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
         _minimizePan.delegate = self;
         _minimizePan.enabled = NO;
         [self addGestureRecognizer:_minimizePan];
+        _fullscreenPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(fullscreenDragged:)];
+        _fullscreenPan.maximumNumberOfTouches = 1;
+        _fullscreenPan.delegate = self;
+        _fullscreenPan.enabled = NO;
+        [self addGestureRecognizer:_fullscreenPan];
         // (a finger that stays put for half a second; one that moves first becomes the brightness/volume drag)
         _hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
         _hold.minimumPressDuration = 0.5;
@@ -706,7 +712,9 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     self.doubleTap.enabled = enabled && !self.isLive && [TBSettings skipGesture];
     self.twoFingerTap.enabled = enabled && [TBSettings twoFingerTapGesture];
     self.pinch.enabled = enabled && [TBSettings pinchFullscreenGesture];
-    self.pan.enabled = enabled && self.fullscreen && [TBSettings volumeBrightnessGesture];
+    BOOL sliders = [TBSettings volumeBrightnessGesture];
+    self.pan.enabled = enabled && self.fullscreen && sliders;
+    self.fullscreenPan.enabled = enabled && !sliders && [self.delegate respondsToSelector:@selector(playerView:fullscreenDrag:)];
     self.minimizePan.enabled = enabled && !self.fullscreen && !self.minimizeButtonHidden &&
         [self.delegate respondsToSelector:@selector(playerView:minimizeDrag:)];
     self.hold.enabled = enabled && !self.isLive && [TBSettings holdSpeedGesture];
@@ -720,6 +728,11 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     self.backButton.accessibilityLabel = [NSString stringWithFormat:L(@"Back %ld seconds"), (long)seconds];
     self.forwardButton.accessibilityLabel = [NSString stringWithFormat:L(@"Forward %ld seconds"), (long)seconds];
     [self setNeedsLayout];
+}
+
+- (void)fullscreenDragged:(UIPanGestureRecognizer *)gesture
+{
+    [self.delegate playerView:self fullscreenDrag:gesture];
 }
 
 - (void)minimizeDragged:(UIPanGestureRecognizer *)gesture
@@ -872,6 +885,10 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode)
     if (gestureRecognizer == self.pan) {
         CGPoint velocity = [self.pan velocityInView:self];
         return self.fullscreen && fabs(velocity.y) > fabs(velocity.x);
+    }
+    if (gestureRecognizer == self.fullscreenPan) {
+        CGPoint velocity = [self.fullscreenPan velocityInView:self];
+        return self.player && fabs(velocity.y) > fabs(velocity.x) && (self.fullscreen ? velocity.y > 0 : velocity.y < 0);
     }
     if (gestureRecognizer == self.minimizePan) {
         CGPoint velocity = [self.minimizePan velocityInView:self];

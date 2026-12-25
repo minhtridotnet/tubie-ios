@@ -6,12 +6,13 @@
 #import "TBCommon.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+#import <mach/mach.h>
 
 static NSString *const TBMissing = @"—";
 
 NSTimeInterval TBBufferedAhead(AVPlayerItem *item, NSTimeInterval position)
 {
-    if (!item || !isfinite(position)) return 0;
+    if (!item || !isfinite(position)) return NAN;
     NSTimeInterval end = position;
     // Join touching ranges, even if the player returns them out of order.
     NSArray *ranges = item.loadedTimeRanges;
@@ -25,7 +26,35 @@ NSTimeInterval TBBufferedAhead(AVPlayerItem *item, NSTimeInterval position)
         }
         if (previous == end) break;
     }
-    return end - position;
+    return end > position ? end - position : NAN;
+}
+
+static double TBPlaybackBuffer(AVPlayerItem *item, TBPlaybackSource *source, double position, BOOL *estimated)
+{
+    *estimated = NO;
+    double measured = TBBufferedAhead(item, position);
+    if (isfinite(measured) || !source.selectedVariant) return measured;
+    BOOL separate = source.selectedVariant.dash != nil;
+    for (TBAudioRendition *track in source.audioRenditions) {
+        if (track.url.length && [track.groupId isEqualToString:source.selectedVariant.audioGroup]) separate = YES;
+    }
+    double result = [[TBMediaProxy shared] estimatedBufferAt:position separateAudio:separate];
+    *estimated = isfinite(result);
+    return result;
+}
+
+static NSString *TBBufferText(double seconds, BOOL estimated)
+{
+    return isfinite(seconds) ? [NSString stringWithFormat:@"%@%.2f s", estimated ? @"~" : @"", seconds] : TBMissing;
+}
+
+static NSString *TBResidentMemory(void)
+{
+    task_basic_info_data_t info;
+    mach_msg_type_number_t count = TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return nil;
+    return [NSString stringWithFormat:@"%lu/%lu MB", (unsigned long)(info.resident_size / 1048576),
+            (unsigned long)[TBUtils physicalMemoryMB]];
 }
 
 static NSString *TBStreamName(TBPlaybackSource *source)
@@ -38,8 +67,10 @@ static NSString *TBStreamName(TBPlaybackSource *source)
 NSString *TBPlaybackContext(AVPlayerItem *item, TBPlaybackSource *source, NSTimeInterval position)
 {
     NSString *time = isfinite(position) ? [NSString stringWithFormat:@"%.2f", position] : TBMissing;
-    return [NSString stringWithFormat:@"%@ at %@ s, buffer %.2f s, %@ %@",
-        source.info.videoId ?: TBMissing, time, TBBufferedAhead(item, position),
+    BOOL estimated;
+    double seconds = TBPlaybackBuffer(item, source, position, &estimated);
+    return [NSString stringWithFormat:@"%@ at %@ s, buffer %@, %@ %@",
+        source.info.videoId ?: TBMissing, time, TBBufferText(seconds, estimated),
         TBStreamName(source), source.info.clientName ?: source.info.sourceIdentifier ?: TBMissing];
 }
 
@@ -136,7 +167,7 @@ static NSString *TBDroppedFrames(AVPlayerItem *item)
 
 typedef NS_ENUM(NSUInteger, TBStatsRow) {
     TBStatsID, TBStatsCPN, TBStatsViewport, TBStatsCurrent,
-    TBStatsVolume, TBStatsLoudness, TBStatsColor, TBStatsCodecs, TBStatsStream, TBStatsSpeed,
+    TBStatsVolume, TBStatsMemory, TBStatsColor, TBStatsCodecs, TBStatsStream, TBStatsSpeed,
     TBStatsActivity, TBStatsBuffer, TBStatsPosition, TBStatsDate, TBStatsRowCount
 };
 
@@ -181,6 +212,7 @@ static const CGFloat TBStatsButtonWidth = 32;
 @property (nonatomic) double speed;
 
 @property (nonatomic) CGPoint dragOrigin;
+@property (nonatomic) CGFloat labelWidth;
 @end
 
 @implementation TBPlaybackStatsView
@@ -204,6 +236,7 @@ static const CGFloat TBStatsButtonWidth = 32;
     _handle.backgroundColor = [UIColor clearColor];
     _handle.isAccessibilityElement = YES;
     _handle.accessibilityLabel = L(@"Move stats");
+    [self addSubview:_handle];
     [_handle addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
     _closeButton = [UIButton buttonWithType:UIButtonTypeCustom];
     [_closeButton setTitle:@"×" forState:UIControlStateNormal];
@@ -213,7 +246,7 @@ static const CGFloat TBStatsButtonWidth = 32;
     [self addSubview:_closeButton];
 
     NSArray *titles = @[L(@"Video ID"), @"CPN", L(@"Viewport / Frames"), L(@"Current / Optimal"),
-        L(@"Volume"), L(@"Loudness"), L(@"Color"), L(@"Video / Audio"), L(@"Stream / client"),
+        L(@"Volume"), L(@"Memory"), L(@"Color"), L(@"Video / Audio"), L(@"Stream / client"),
         L(@"Connection speed"), L(@"Network activity"), L(@"Buffer health"), L(@"Position"), L(@"Date")];
     NSMutableArray *labels = [NSMutableArray array], *values = [NSMutableArray array];
     CGFloat size = [TBUtils screenScale] > 1 ? 11 : 12;
@@ -221,6 +254,7 @@ static const CGFloat TBStatsButtonWidth = 32;
         UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
         label.font = [UIFont fontWithName:@"Courier-Bold" size:size];
         label.text = title;
+        _labelWidth = MAX(_labelWidth, ceil([title sizeWithFont:label.font].width));
         label.adjustsFontSizeToFitWidth = YES;
         label.minimumFontSize = 9;
         label.textAlignment = UITextAlignmentRight;
@@ -238,6 +272,7 @@ static const CGFloat TBStatsButtonWidth = 32;
         else [_scroll addSubview:value];
         [values addObject:value];
     }
+    _labelWidth = MAX(_labelWidth, ceil([L(@"Volume / Loudness") sizeWithFont:[UIFont fontWithName:@"Courier-Bold" size:size]].width));
     _labels = labels;
     _values = values;
     NSMutableArray *graphs = [NSMutableArray array];
@@ -266,9 +301,9 @@ static const CGFloat TBStatsButtonWidth = 32;
 - (void)placeInPlayer:(TBPlayerView *)player
 {
     UIEdgeInsets safe = player.safeInsets;
-    CGRect area = UIEdgeInsetsInsetRect(player.bounds, UIEdgeInsetsMake(player.topInset + 44, safe.left + 4, safe.bottom + 4, safe.right + 4));
+    CGRect area = UIEdgeInsetsInsetRect(player.bounds, UIEdgeInsetsMake(player.topInset + 4, safe.left + 4, safe.bottom + 4, safe.right + 4));
     if (area.size.width < 100 || area.size.height < 60) return;
-    CGFloat width = MIN(area.size.width, TBIsPad() ? 510 : 390);
+    CGFloat width = MIN(area.size.width, TBIsPad() ? 450 : 390);
     CGFloat height = MIN(area.size.height, [TBUtils screenScale] > 1 ? 240 : 268);
     CGPoint origin = self.preferredOrigin;
     origin.x = MIN(MAX(origin.x, area.origin.x), CGRectGetMaxX(area) - width);
@@ -302,18 +337,18 @@ static const CGFloat TBStatsButtonWidth = 32;
     self.handle.frame = CGRectMake(width - buttons, 0, TBStatsButtonWidth, 28);
     self.closeButton.frame = CGRectMake(width - TBStatsButtonWidth, 0, TBStatsButtonWidth, 28);
 
-    CGFloat labelWidth = MIN(width * .38, 146);
-    CGFloat valueX = labelWidth + 10, right = width - TBStatsScrollWidth - 4, y = 4;
+    CGFloat labelWidth = MIN(width * .38, self.labelWidth);
+    CGFloat valueX = labelWidth + 8, right = width - TBStatsScrollWidth - 4, y = 4;
     CGFloat lineHeight = [TBUtils screenScale] > 1 ? 16 : 18;
     for (NSUInteger i = 0; i < TBStatsRowCount; i++) {
         UILabel *label = self.labels[i], *value = self.values[i];
-        label.frame = CGRectMake(4, y, labelWidth, lineHeight);
+        label.frame = CGRectMake(2, y, labelWidth, lineHeight);
         CGFloat valueWidth = right - valueX;
         // Leave space for the fixed controls even when the first line wraps.
         if (i == TBStatsID) valueWidth = width - buttons - valueX - 4;
         if (i >= TBStatsSpeed && i <= TBStatsBuffer) {
             TBStatsGraph *graph = self.graphs[i - TBStatsSpeed];
-            CGFloat graphWidth = MIN(150, floor(valueWidth * .48));
+            CGFloat graphWidth = MIN(132, floor(valueWidth * .48));
             graph.frame = CGRectMake(right - graphWidth, y + 1, graphWidth, lineHeight - 2);
             valueWidth -= graphWidth + 4;
         }
@@ -343,7 +378,7 @@ static const CGFloat TBStatsButtonWidth = 32;
     if (![label.text isEqualToString:value]) label.text = value;
 }
 
-- (void)updateNetworkWithBuffer:(double)buffer
+- (void)updateNetworkWithBuffer:(double)buffer estimated:(BOOL)estimated
 {
     TBMediaTraffic sample = [[TBMediaProxy shared] mediaTraffic];
     NSTimeInterval now = CACurrentMediaTime();
@@ -363,7 +398,7 @@ static const CGFloat TBStatsButtonWidth = 32;
     self.lastSample = now;
     [self setValueText:self.speed > 0 ? [NSString stringWithFormat:@"%.0f Kbps", self.speed] : TBMissing row:TBStatsSpeed];
     [self setValueText:[NSString stringWithFormat:@"%.0f KB/s", activity] row:TBStatsActivity];
-    [self setValueText:[NSString stringWithFormat:@"%.2f s", buffer] row:TBStatsBuffer];
+    [self setValueText:TBBufferText(buffer, estimated) row:TBStatsBuffer];
     TBStatsGraph *speedGraph = self.graphs[0], *activityGraph = self.graphs[1], *bufferGraph = self.graphs[2];
     [speedGraph append:self.speed];
     [activityGraph append:activity];
@@ -403,14 +438,19 @@ static const CGFloat TBStatsButtonWidth = 32;
     NSString *current = TBResolution(size.width, size.height, fps);
     if ([current isEqualToString:TBMissing] && source.progressiveHeight > 0 && !variant)
         current = [NSString stringWithFormat:@"%ldp", (long)source.progressiveHeight];
-    TBVariant *optimal = [source availableVariants].firstObject;
+    TBVariant *optimal = [TBPlayback variantFrom:[source availableVariants] forQuality:@"auto"];
     NSString *best = optimal ? TBResolution(optimal.width, optimal.height, optimal.frameRate) : TBResolution(mp4.width, mp4.height, mp4.frameRate);
     if (!optimal && source.progressiveHeight > 0 && !mp4.width) best = [NSString stringWithFormat:@"%ldp", (long)source.progressiveHeight];
     [self setValueText:[NSString stringWithFormat:@"%@ / %@", current, best] row:TBStatsCurrent];
 
     CGFloat volume = [player systemVolume];
     NSString *level = isfinite(volume) && volume >= 0 ? [NSString stringWithFormat:@"%.0f%%", 100 * volume] : TBMissing;
-    [self setValueText:info.loudnessDB && !differentMP4 ? [NSString stringWithFormat:@"%+.1f dB", info.loudnessDB.doubleValue] : nil row:TBStatsLoudness];
+    BOOL loudness = info.loudnessDB && !differentMP4;
+    UILabel *volumeLabel = self.labels[TBStatsVolume];
+    NSString *volumeTitle = loudness ? L(@"Volume / Loudness") : L(@"Volume");
+    if (![volumeLabel.text isEqualToString:volumeTitle]) volumeLabel.text = volumeTitle;
+    if (loudness) level = [level stringByAppendingFormat:@" / %+.1f dB", info.loudnessDB.doubleValue];
+    [self setValueText:TBResidentMemory() row:TBStatsMemory];
     [self setValueText:level row:TBStatsVolume];
     [self setValueText:variant.colorDescription ?: mp4.colorDescription row:TBStatsColor];
     NSString *videoCodec = nil, *audioCodec = nil;
@@ -435,9 +475,12 @@ static const CGFloat TBStatsButtonWidth = 32;
     [self setValueText:[NSString stringWithFormat:@"%@ / %@", TBStreamName(source), client] row:TBStatsStream];
 
     double position = item ? CMTimeGetSeconds(item.currentTime) : NAN;
-    double buffer = TBBufferedAhead(item, position);
-    [self updateNetworkWithBuffer:buffer];
-    [self setValueText:isfinite(position) ? [NSString stringWithFormat:@"%.2f–%.2f s", position, position + buffer] : TBMissing row:TBStatsPosition];
+    BOOL estimated;
+    double buffer = TBPlaybackBuffer(item, source, position, &estimated);
+    [self updateNetworkWithBuffer:buffer estimated:estimated];
+    [self setValueText:!isfinite(position) ? TBMissing : (isfinite(buffer) ?
+        [NSString stringWithFormat:@"%.2f–%@%.2f s", position, estimated ? @"~" : @"", position + buffer] :
+        [NSString stringWithFormat:@"%.2f s", position]) row:TBStatsPosition];
     [self setValueText:[self.formatter stringFromDate:[NSDate date]] row:TBStatsDate];
     [self setNeedsLayout];
 }

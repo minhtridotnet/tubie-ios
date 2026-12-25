@@ -1,13 +1,17 @@
 #import <Foundation/Foundation.h>
+#import "TBQualityPolicy.h"
 
 // Quality preference values (also what the quality menu of the player stores)
 extern NSString * const TBQualityAuto;      // the player switches between what the device can decode
 typedef NS_ENUM(NSInteger, TBCommentGIFMode) { TBCommentGIFOff, TBCommentGIFStatic, TBCommentGIFOn };
-// ...and "1080", "720", "480", "360", "240", "144": the highest rendition that is not above this height
+// Height-only preferences select the best supported rate. A suffix such as 720p30 limits FPS.
 
 // User preferences, kept in NSUserDefaults. Setters post TBSettingsDidChangeNotification.
 @interface TBSettings : NSObject
 
++ (TBQualityPolicy)qualityPolicy;
++ (NSArray *)qualityKeys;
++ (BOOL)allowsProgressiveHeight:(NSInteger)height fps:(double)fps codecs:(NSString *)codecs;
 + (void)registerDefaults;
 + (void)save;
 

@@ -2,6 +2,13 @@
 
 ## 0.5.12 (25/12/2026)
 
+- Extend the universal rootful package to iOS 14 and add launch images for larger iPhones and iPads.
+- Separate automatic and manual resolution limits by device. Show the active Auto resolution and offer separate frame rates.
+- Add fullscreen swipes when volume and brightness gestures are off. Rotate the replay arrow clockwise.
+- Restore the stats drag handle, add resident memory and estimate buffered seconds from delivered segments when needed.
+- Reduce History and Shorts scrolling work. Load 18 Shorts on iPad or 9 on iPhone per batch and reuse known view counts.
+- Match compact Home and Up Next thumbnails to the selected thumbnail quality.
+
 - Compact the Stats for Nerds overlay and let video gestures pass through the readout.
 - Restore History refresh gestures and channel avatars on iPad cards. Show missing subscriber counts in Now Playing.
 

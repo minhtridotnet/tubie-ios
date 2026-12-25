@@ -162,11 +162,11 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     return sw;
 }
 
-+ (NSArray *)qualityKeys { return [TBUtils deviceIsOldGeneration] ? @[ TBQualityAuto, @"720", @"480", @"360", @"240", @"144" ] : @[ TBQualityAuto, @"1080", @"720", @"480", @"360", @"240", @"144" ]; }
-
 + (NSString *)qualityTitle:(NSString *)key
 {
     if ([key isEqualToString:TBQualityAuto]) return L(@"Automatic");
+    if ([key hasSuffix:@"p30"]) return [NSString stringWithFormat:@"%dp", key.intValue];
+    if ([key hasSuffix:@"p60"]) return key;
     return [NSString stringWithFormat:@"%@p", key];
 }
 
@@ -264,11 +264,15 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         case TBSectionAccount: return [[TBAccount shared] isSignedIn]
             ? L(@"Subscriptions and likes are linked to the account. The watch history and \"watch later\" stay on this device: YouTube's API does not offer them.")
             : L(@"Sign in with a Google TVs and Limited Input devices client. Enable YouTube Data API v3 in its project.");
-        case TBSectionPlayback:
-            if ([TBUtils deviceIsOldGeneration])
-                return L(@"This device decodes H.264 up to 720p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
-            return L(@"This device decodes H.264 up to 1080p at 30 frames per second; renditions beyond that are left out of \"Automatic\".");
-        case TBSectionGestures: return L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.");
+        case TBSectionPlayback: {
+            TBQualityPolicy policy = [TBSettings qualityPolicy];
+            int manualFPS = TBQualityAllows(policy, policy.maximum, 60, NO) ? 60 : 30;
+            int autoFPS = TBQualityAllows(policy, policy.automatic, 60, YES) ? 60 : 30;
+            return [NSString stringWithFormat:L(@"Maximum: %dp%d. Automatic: up to %dp%d."), policy.maximum, manualFPS, policy.automatic, autoFPS];
+        }
+        case TBSectionGestures:
+            return [TBSettings volumeBrightnessGesture] ? L(@"In fullscreen, swipe vertically on the left for brightness or on the right for volume. Skip duration applies to double-taps and the skip buttons.") :
+                L(@"Swipe up on the video to enter fullscreen. Swipe down in fullscreen to exit.");
         case TBSectionSponsorBlock: return L(@"Skips the parts of videos the SponsorBlock community marked (sponsor.ajay.app).");
         case TBSectionContent: return L(@"The language applies to Tubie and YouTube titles. The region controls explore pages. Static GIFs use less memory; large animations use a still preview.");
         case TBSectionPrivacy: return L(@"Nothing is sent to Google beyond the requests of a visitor without an account. The history stays on this device. Dislike counts come from returnyoutubedislike.com.");
@@ -491,7 +495,10 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
     else if (sec == TBSectionPlayback && row == 3) [TBSettings setKeepScreenOn:sw.on];
     else if (sec == TBSectionPlayback && row == 4) [TBSettings setCenteredControls:sw.on];
     else if (sec == TBSectionPlayback && row == 5) [TBSettings setCinemaMode:sw.on];
-    else if (sec == TBSectionGestures && row == 0) [TBSettings setVolumeBrightnessGesture:sw.on];
+    else if (sec == TBSectionGestures && row == 0) {
+        [TBSettings setVolumeBrightnessGesture:sw.on];
+        [self.tableView reloadData];
+    }
     else if (sec == TBSectionGestures && row == 1) [TBSettings setTwoFingerTapGesture:sw.on];
     else if (sec == TBSectionGestures && row == 2) [TBSettings setSkipGesture:sw.on];
     else if (sec == TBSectionGestures && row == 4) [TBSettings setHoldSpeedGesture:sw.on];
@@ -550,7 +557,7 @@ typedef NS_ENUM(NSInteger, TBSettingsSection) {
         return;
     }
     if (sec == TBSectionPlayback && row == 0) {
-        NSArray *keys = [TBSettingsViewController qualityKeys];
+        NSArray *keys = [TBSettings qualityKeys];
         NSMutableArray *titles = [NSMutableArray array];
         for (NSString *k in keys) [titles addObject:[TBSettingsViewController qualityTitle:k]];
         [self pushChoiceWithTitle:L(@"Quality") keys:keys titles:titles selected:[TBSettings preferredQuality] completion:^(NSString *key) { [TBSettings setPreferredQuality:key]; }];

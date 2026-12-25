@@ -1,6 +1,7 @@
 #import "TBSettings.h"
 #import "TBCommon.h"
 #import "TBUtils.h"
+#import "TBMediaSelection.h"
 
 NSString * const TBQualityAuto = @"auto";
 
@@ -103,7 +104,50 @@ NSString * const TBQualityAuto = @"auto";
 
 #pragma mark - Playback
 
-+ (NSString *)preferredQuality { return [DEF stringForKey:@"preferredQuality"] ?: TBQualityAuto; }
++ (TBQualityPolicy)qualityPolicy
+{
+    static TBQualityPolicy policy;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CGSize points = [UIScreen mainScreen].bounds.size;
+        CGFloat scale = [TBUtils screenScale];
+        policy = TBQualityForDevice([TBUtils deviceModel].UTF8String, (int)round(points.width * scale),
+                                    (int)round(points.height * scale));
+    });
+    return policy;
+}
+
++ (NSArray *)qualityKeys
+{
+    TBQualityPolicy policy = [self qualityPolicy];
+    NSMutableArray *keys = [NSMutableArray arrayWithObject:TBQualityAuto];
+    for (NSString *height in @[@"1080", @"720", @"480", @"360", @"240", @"144"]) {
+        if (height.intValue > policy.maximum) continue;
+        if (height.intValue >= 720 && TBQualityAllows(policy, height.intValue, 60, NO)) {
+            [keys addObject:[height stringByAppendingString:@"p60"]];
+            [keys addObject:[height stringByAppendingString:@"p30"]];
+        } else [keys addObject:height];
+    }
+    return keys;
+}
+
++ (NSString *)preferredQuality
+{
+    NSString *key = [DEF stringForKey:@"preferredQuality"] ?: TBQualityAuto;
+    if ([key isEqualToString:TBQualityAuto]) return key;
+    TBQualityPolicy policy = [self qualityPolicy];
+    if (key.intValue > policy.maximum) return TBQualityAuto;
+    if ([key hasSuffix:@"p60"] && !TBQualityAllows(policy, key.intValue, 60, NO))
+        return [NSString stringWithFormat:@"%d", key.intValue];
+    return key;
+}
+
++ (BOOL)allowsProgressiveHeight:(NSInteger)height fps:(double)fps codecs:(NSString *)codecs
+{
+    TBQualityPolicy policy = [self qualityPolicy];
+    return TBQualityAllows(policy, (int)height, fps, [[self preferredQuality] isEqualToString:TBQualityAuto]) &&
+        [TBMediaSelection AVCLevelSupported:codecs maximum:policy.avcLevel];
+}
 + (void)setPreferredQuality:(NSString *)value { [DEF setObject:value ?: TBQualityAuto forKey:@"preferredQuality"]; [self notify]; }
 
 + (BOOL)backgroundAudio { return [DEF boolForKey:@"backgroundAudio"]; }

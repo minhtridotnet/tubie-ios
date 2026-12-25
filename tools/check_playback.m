@@ -5,6 +5,7 @@
 #import "TBPlayback.h"
 #import "TBRemux.h"
 #import "TBPlaybackMetrics.h"
+#import "TBQualityPolicy.h"
 #import <math.h>
 #import <float.h>
 
@@ -13,8 +14,49 @@ static NSData *Box(NSString *type,NSData *payload) {
     NSMutableData *result=[NSMutableData dataWithBytes:&length length:4];
     [result appendData:[type dataUsingEncoding:NSASCIIStringEncoding]];[result appendData:payload];return result;
 }
+static void CheckQualityPolicy(void)
+{
+    const struct { const char *model; int width, height, maximum, automatic, fps; } devices[] = {
+        {"iPhone2,1", 320, 480, 360, 360, 30}, {"iPod3,1", 320, 480, 360, 360, 30},
+        {"iPhone3,1", 640, 960, 720, 480, 30}, {"iPod4,1", 960, 640, 720, 480, 30},
+        {"iPad1,1", 1024, 768, 720, 720, 30}, {"iPhone4,1", 640, 960, 1080, 720, 30},
+        {"iPod5,1", 640, 1136, 1080, 720, 30}, {"iPad2,5", 768, 1024, 1080, 720, 30},
+        {"iPad3,1", 1536, 2048, 1080, 1080, 30}, {"iPad3,4", 2048, 1536, 1080, 1080, 60},
+        {"iPhone5,1", 1136, 640, 1080, 720, 60}, {"iPhone8,2", 1242, 2208, 1080, 1080, 60}
+    };
+    for (unsigned i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+        TBQualityPolicy limit = TBQualityForDevice(devices[i].model, devices[i].width, devices[i].height);
+        NSCAssert(limit.maximum == devices[i].maximum && limit.automatic == devices[i].automatic, @"Device and Auto limits");
+        NSCAssert(TBQualityAllows(limit, limit.maximum, devices[i].fps, 0), @"Manual maximum");
+        NSCAssert(!TBQualityAllows(limit, limit.maximum, devices[i].fps + 1, 0), @"Reject excessive frame rates");
+        NSCAssert(!TBQualityMatches(limit, limit.automatic + 1, 30, 0, 0), @"Auto must try another source");
+    }
+    TBQualityPolicy phone = TBQualityForDevice("iPhone5,1", 640, 1136);
+    NSCAssert(TBQualityMatches(phone, 720, 59.94, 720, 0) && !TBQualityMatches(phone, 720, 60, 720, 1), @"Height-only and explicit 30 fps preferences");
+    NSCAssert(TBQualityMatches(phone, 1080, 60, 1080, 0) && !TBQualityMatches(phone, 1080, 60, 0, 0), @"Manual above Auto");
+    NSCAssert([TBMediaSelection AVCLevelSupported:@"avc1.64002a" maximum:42] && ![TBMediaSelection AVCLevelSupported:@"avc1.64002a" maximum:41], @"AVC 4.2");
+    TBVariant *portrait = [[TBVariant alloc] init];
+    portrait.width = 720;
+    portrait.height = 1280;
+    portrait.frameRate = 59.94;
+    NSCAssert([[portrait qualityKey] isEqualToString:@"720p60"], @"Portrait quality");
+    portrait.frameRate = 30;
+    NSCAssert([[portrait qualityKey] isEqualToString:@"720p30"], @"Separate rates");
+}
+
 static void CheckPlaybackMetrics(void)
 {
+    TBBufferWindow window = {0};
+    NSCAssert(isnan(TBWindowAhead(&window, 0)), @"No timing information");
+    TBRecordSpan(&window, (TBMediaSpan){4, 8});
+    TBRecordSpan(&window, (TBMediaSpan){0, 4});
+    TBRecordSpan(&window, (TBMediaSpan){4, 8});
+    TBRecordSpan(&window, (TBMediaSpan){10, 16});
+    NSCAssert(window.count == 3 && TBWindowAhead(&window, 2) == 6, @"Join out-of-order spans, ignore duplicates and stop at gaps");
+    window = (TBBufferWindow){0};
+    NSCAssert(isnan(TBWindowAhead(&window, 2)), @"Reset after seek");
+    for (unsigned i = 0; i < 120; i++) TBRecordSpan(&window, (TBMediaSpan){i, i+1});
+    NSCAssert(window.count == 96 && TBWindowAhead(&window, 100) == 20, @"Bounded delivery window");
     TBMediaTraffic start = {0, 0, 1}, end = {1024000, 0.5, 1};
     TBNetworkSample measured = TBMeasureNetwork(start, end, 1, 0);
     NSCAssert(measured.speedKbps == 16384 && measured.activityKBps == 1000, @"Use active transfer time for speed");
@@ -30,6 +72,7 @@ static void CheckPlaybackMetrics(void)
 
 int main(void) { @autoreleasepool {
     CheckPlaybackMetrics();
+    CheckQualityPolicy();
     NSArray *clients = [TBPlayerClient playbackClients];
     NSArray *names = @[@"VISIONOS", @"IOS_PRODUCER", @"WEB_EMBEDDED_PLAYER"];
     NSArray *versions = @[@"1.02", @"0.147.945", @"2.20260708.00.00"];

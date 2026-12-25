@@ -28,6 +28,7 @@ static const NSUInteger TBHomeShelfLimit = 8;
         self.emptyText = L(@"Nothing could be loaded. Pull down to try again.");
         _tasks = [NSMutableArray array];
         self.loadsChannelAvatars = YES;
+        self.compactHome = !TBIsPad();
         _fullShelves = [NSMutableDictionary dictionary];
         _remoteShelfTitles = [NSMutableArray array];
         __weak TBHomeViewController *weakSelf = self;

@@ -1,5 +1,5 @@
 # Tubie - YouTube client for jailbroken iOS with its own TLS stack. One source tree, two packages (Theos):
-#   make package                               armv7 (5.0) and arm64 (7.0) for iOS 5-10, SDK 9.3
+#   make package                               armv7 (5.0) and arm64 (7.0) for iOS 5-14, SDK 9.3
 #   make package THEOS_PACKAGE_SCHEME=rootless arm64 for iOS 14-17 (the iOS 16.5 SDK, deployment target 14.0):
 #                                              the .deb for rootless jailbreaks, the IPA for TrollStore
 # (`make clean` between the two; CI builds both, see .github/workflows/build.yml)
@@ -93,7 +93,7 @@ after-stage::
 	ldid -S"$(THEOS_PROJECT_DIR)/entitlements-arm64.xml" "$(TUBIE_STAGED_BIN)"
 # The .deb is for rootless jailbreaks (iOS 15 and newer; Theos sets Architecture: iphoneos-arm64 and the /var/jb
 # prefix itself) and tells the home screen about the app when installed or removed. The control file's Depends line
-# (iOS 5.0 up to 10.x for the classic package) is replaced whole.
+# (iOS 5.0 up to 14.x for the classic package) is replaced whole.
 before-package::
 	sed -i -e 's/^Depends: .*/Depends: firmware (>= 15.0)/' "$(THEOS_STAGING_DIR)/DEBIAN/control"
 	printf '%s\n' '#!/bin/sh' '[ "$$1" = configure ] || exit 0' \

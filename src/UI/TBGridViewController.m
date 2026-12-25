@@ -2,6 +2,7 @@
 #import "TBGridViewController.h"
 #import "TBLibrary.h"
 #import "TBCells.h"
+#import "TBShortMetadata.h"
 #import "TBNavigator.h"
 #import "TBTheme.h"
 #import "TBAccount.h"
@@ -301,6 +302,8 @@ static NSMutableDictionary *TBGridAvatarRequests;
     self.loading = NO;
     self.firstPageFailed = NO;
     self.loadedAt = nil;
+    self.bufferedItems = nil;
+    self.nextContinuation = nil;
     [self.sections removeAllObjects];
     self.hasMore = NO;
     self.fixedList = NO;
@@ -337,7 +340,7 @@ static NSMutableDictionary *TBGridAvatarRequests;
         s.loadedAt = [NSDate date];
         [s.sections removeAllObjects];
         s.nextContinuation = continuation;
-        if (s.rowsPerPage) {
+        if (s.rowsPerPage || s.pageSize) {
             s.bufferedItems = [[s uniqueItems:items ?: @[] known:nil] mutableCopy];
             [s revealBufferedPage];
         } else {
@@ -345,7 +348,7 @@ static NSMutableDictionary *TBGridAvatarRequests;
             s.hasMore = continuation.length > 0;
             [s.collectionView reloadData];
         }
-        if (!s.items.count) [s showMessage:s.emptyText retry:NO];
+        if (!s.items.count && !s.hasMore) [s showMessage:s.emptyText retry:NO];
     });
 }
 
@@ -365,22 +368,41 @@ static NSMutableDictionary *TBGridAvatarRequests;
 - (void)revealBufferedPage
 {
     TBShelf *shelf = [self plainShelf];
-    NSUInteger pageSize = MAX((NSUInteger)1, self.rowsPerPage * (NSUInteger)[self columnsInSection:0]);
+    NSUInteger pageSize = self.pageSize ?: MAX((NSUInteger)1, self.rowsPerPage * (NSUInteger)[self columnsInSection:0]);
+    NSUInteger oldCount = shelf.items.count;
+    // Fill the first visible page across short responses before presenting it.
+    if (self.pageSize && !oldCount && self.bufferedItems.count < pageSize && self.nextContinuation.length) {
+        self.hasMore = YES;
+        [self.spinner startAnimating];
+        [self loadMore];
+        return;
+    }
+    [self.spinner stopAnimating];
     NSUInteger count = MIN(pageSize, self.bufferedItems.count);
     if (count) {
-        NSArray *page = [self.bufferedItems subarrayWithRange:NSMakeRange(0, count)];
+        NSArray *page = TBShortPage(self.bufferedItems, count);
         shelf.items = [shelf.items arrayByAddingObjectsFromArray:page];
-        [self.bufferedItems removeObjectsInRange:NSMakeRange(0, count)];
     }
     self.hasMore = self.bufferedItems.count > 0 || self.nextContinuation.length > 0;
-    [self.collectionView reloadData];
-    [self showMessage:self.items.count ? nil : self.emptyText retry:NO];
+    if (self.pageSize && !count && self.hasMore) {
+        [self loadMore];
+        return;
+    }
+    if (oldCount && count && self.pageSize) {
+        NSMutableArray *paths = [NSMutableArray arrayWithCapacity:count];
+        for (NSUInteger i = 0; i < count; i++)
+            [paths addObject:[NSIndexPath indexPathForItem:oldCount + i inSection:0]];
+        [self.collectionView insertItemsAtIndexPaths:paths];
+    } else if (!oldCount || !self.pageSize) [self.collectionView reloadData];
+    else [self.layout invalidateLayout];
+    [self showMessage:shelf.items.count || self.hasMore ? nil : self.emptyText retry:NO];
 }
 
 - (void)loadMore
 {
     if (self.loading || !self.hasMore || self.fixedList) return;
-    if (self.rowsPerPage && self.bufferedItems.count) { [self revealBufferedPage]; return; }
+    BOOL filling = self.pageSize && ![self plainShelf].items.count && self.bufferedItems.count < self.pageSize && self.nextContinuation.length;
+    if (!filling && (self.rowsPerPage || self.pageSize) && self.bufferedItems.count) { [self revealBufferedPage]; return; }
     if (!self.loader || !self.nextContinuation.length) return;
     NSString *previousToken = self.nextContinuation;
     self.loading = YES;
@@ -391,14 +413,20 @@ static NSMutableDictionary *TBGridAvatarRequests;
         s.loading = NO;
         s.task = nil;
         if (error) {
+            if (s.pageSize) {
+                s.nextContinuation = nil;
+                [s revealBufferedPage];
+                return;
+            }
             s.hasMore = NO;   // (the end of the list is shown; a pull loads again)
             [s.collectionView reloadData];
             return;
         }
         TBShelf *shelf = [s plainShelf];
-        NSArray *fresh = [s uniqueItems:items known:shelf.items];
+        NSArray *known = s.pageSize ? [shelf.items arrayByAddingObjectsFromArray:s.bufferedItems] : shelf.items;
+        NSArray *fresh = [s uniqueItems:items known:known];
         s.nextContinuation = [continuation isEqualToString:previousToken] ? nil : continuation;
-        if (s.rowsPerPage) {
+        if (s.rowsPerPage || s.pageSize) {
             [s.bufferedItems addObjectsFromArray:fresh];
             [s revealBufferedPage];
         } else {
@@ -594,6 +622,7 @@ static NSMutableDictionary *TBGridAvatarRequests;
     [cell applyTheme];
     if ([item isKindOfClass:[TBPlaylist class]]) [cell configureWithPlaylist:item asCard:[self usesCards]];
     else {
+        cell.compactHome = self.compactHome;
         [cell configureWithVideo:item asCard:[self usesCards]];
         [self scheduleAvatarScan];
     }
@@ -637,7 +666,8 @@ static NSMutableDictionary *TBGridAvatarRequests;
         TBShelf *shelf = self.sections[(NSUInteger)indexPath.section];
         NSMutableArray *shorts = [NSMutableArray array];
         NSUInteger start = 0;
-        for (id other in shelf.items) {
+        NSArray *feed = self.pageSize ? [shelf.items arrayByAddingObjectsFromArray:self.bufferedItems] : shelf.items;
+        for (id other in feed) {
             if ([other isKindOfClass:[TBVideo class]] && [(TBVideo *)other isShort]) {
                 if (other == item) start = shorts.count;
                 [shorts addObject:other];
@@ -657,6 +687,7 @@ static NSMutableDictionary *TBGridAvatarRequests;
 - (void)scheduleAvatarScan
 {
     if (!self.loadsChannelAvatars || !TBIsPad() || self.avatarScanScheduled || !self.isViewLoaded || !self.view.window || ![self usesCards]) return;
+    if (self.collectionView.dragging || self.collectionView.decelerating) return;
     self.avatarScanScheduled = YES;
     __weak TBGridViewController *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -668,7 +699,7 @@ static NSMutableDictionary *TBGridAvatarRequests;
 
 - (void)updateVisibleAvatars
 {
-    if (!self.view.window || ![self usesCards]) return;
+    if (!self.view.window || ![self usesCards] || self.collectionView.dragging || self.collectionView.decelerating) return;
     NSArray *paths = [self.collectionView indexPathsForVisibleItems];
     for (NSIndexPath *path in paths) {
         id item = [self itemAt:path];
@@ -711,23 +742,30 @@ static NSMutableDictionary *TBGridAvatarRequests;
         }];
         if (task) TBGridAvatarRequests[channelId] = task;
     }
-    if (resolved.count) [[TBLibrary shared] cacheHistoryAvatars:resolved];
-    for (TBVideo *video in updatedVideos) video.channelAvatarURL = resolved[video.channelId];
+    if (resolved.count) {
+        [[TBLibrary shared] cacheHistoryAvatars:resolved];
+        for (TBVideo *video in updatedVideos) video.channelAvatarURL = resolved[video.channelId];
+    }
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView
 {
-    [self scheduleAvatarScan];
     if ([self.refreshControl isKindOfClass:[TBRefreshControl class]]) [self.refreshControl trackScrollView:scrollView released:NO];
     if (!self.hasMore || self.loading || self.bottomRefreshInset) return;
     CGFloat bottom = scrollView.contentOffset.y + scrollView.bounds.size.height;
-    if (self.rowsPerPage) {
+    if (self.rowsPerPage || self.pageSize) {
         if ((scrollView.dragging || scrollView.decelerating) && bottom > scrollView.contentSize.height - 80) [self loadMore];
     } else if (bottom > scrollView.contentSize.height - scrollView.bounds.size.height) [self loadMore];
 }
 
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView
+{
+    [self scheduleAvatarScan];
+}
+
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate
 {
+    if (!decelerate) [self scheduleAvatarScan];
     if ([self.refreshControl isKindOfClass:[TBRefreshControl class]]) [self.refreshControl trackScrollView:scrollView released:YES];
     if (!self.refreshableShelves || self.bottomRefreshInset || self.refreshControl.isRefreshing) return;
     UIEdgeInsets inset = scrollView.contentInset;

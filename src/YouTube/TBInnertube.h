@@ -30,6 +30,7 @@ extern NSString * const TBBrowseLive;
 
 // Search: videos, channels, playlists and shorts shelves; `filter` is one of the constants above or nil
 + (TBHTTPTask *)search:(NSString *)query filter:(NSString *)filter continuation:(NSString *)continuation completion:(TBItemsCompletion)completion;
++ (TBHTTPTask *)popularShorts:(NSString *)continuation completion:(TBItemsCompletion)completion;
 + (TBHTTPTask *)searchSuggestions:(NSString *)query completion:(void (^)(NSArray *suggestions, NSError *error))completion;
 
 // Browsing. `browseId` is a channel ("UC..."), a playlist ("VLPL...") or a page ("FE..."); `params` picks a tab.

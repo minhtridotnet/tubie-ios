@@ -35,6 +35,8 @@ typedef TBHTTPTask *(^TBGridLoader)(NSString *continuation, TBItemsCompletion co
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView;
 - (void)reload;                                                // from the first page
 - (void)beginPagedItems:(NSArray *)items continuation:(NSString *)continuation rowsPerPage:(NSUInteger)rows;
+@property (nonatomic) NSUInteger pageSize; // Fixed-size batches for the Shorts tab.
+@property (nonatomic) BOOL compactHome;
 @property (nonatomic) BOOL allowsRepeatedItems;
 - (void)replaceItems:(NSArray *)items;                         // a fixed list (no paging)
 - (void)replaceShelves:(NSArray *)shelves;                     // TBShelf: sections with titles (no paging)

@@ -20,6 +20,7 @@ CGRect TBWatchVideoFrame(CGRect bounds, CGFloat top, BOOL cinemaMode);
 // the hold took effect (a paused or still loading video ignores it), so the "2x" note shows only when it did.
 - (BOOL)playerView:(TBPlayerView *)view holdsFastForward:(BOOL)holding;
 - (void)playerView:(TBPlayerView *)view minimizeDrag:(UIPanGestureRecognizer *)gesture;
+- (void)playerView:(TBPlayerView *)view fullscreenDrag:(UIPanGestureRecognizer *)gesture;
 @end
 
 // The video (AVPlayerLayer) with the controls drawn over it: a top bar with the title and the quality, a bottom bar

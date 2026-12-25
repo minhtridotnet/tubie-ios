@@ -411,7 +411,11 @@
 "Paused" = "Đã tạm dừng";
 "Ended" = "Đã kết thúc";
 "Log file" = "Tệp nhật ký";
-"Loudness" = "Độ lớn âm thanh";
+"No compatible video quality is available." = "Không có chất lượng video tương thích.";
+"Memory" = "Bộ nhớ";
+"Volume / Loudness" = "Âm lượng / độ lớn";
+"Maximum: %dp%d. Automatic: up to %dp%d." = "Tối đa: %dp%d. Tự động: tối đa %dp%d.";
+"Swipe up on the video to enter fullscreen. Swipe down in fullscreen to exit." = "Vuốt lên trên video để mở toàn màn hình. Vuốt xuống để thoát toàn màn hình.";
 "Buffering" = "Đang tải bộ đệm";
 "Viewport / Frames" = "Khung / hình";
 "Current / Optimal" = "Hiện tại / tối ưu";

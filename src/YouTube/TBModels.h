@@ -35,7 +35,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 @property (nonatomic, strong) NSDate *watchedAt;
 @property (nonatomic) NSTimeInterval position;
 + (instancetype)videoWithId:(NSString *)videoId;
-- (NSString *)thumbnailURLForWidth:(NSInteger)width;        // i.ytimg.com: 320, 480, 640 or 1280 px wide
+- (NSString *)thumbnailURLForWidth:(NSInteger)width;        // i.ytimg.com: 120, 320, 480, 640 or 1280 px wide
 - (NSString *)metaText;                                     // "channel · views · age" for lists
 - (NSDictionary *)dictionary;                               // for the library files
 + (instancetype)videoFromDictionary:(NSDictionary *)d;
@@ -122,7 +122,7 @@ typedef NS_ENUM(NSInteger, TBAudioRank) {
 - (BOOL)isH264;
 - (NSInteger)qualityLines;                                  // the "720" of 720p: the shorter side (upright shorts are 720x1280)
 - (NSString *)title;                                        // "720p", "1080p60"
-- (NSString *)qualityKey;                                   // "720"
+- (NSString *)qualityKey;                                   // "720p30", "720p60"
 @end
 
 // One of YouTube's adaptive ("DASH") MP4 files: a single track in a fragmented MP4 with a sidx index, fetched by

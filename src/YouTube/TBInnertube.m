@@ -5,6 +5,7 @@
 #import "TBCommon.h"
 #import "TBResolver.h"
 #import "TBMediaSelection.h"
+#import "TBShortMetadata.h"
 #import "TBCommentAttachment.h"
 #include <math.h>
 
@@ -313,7 +314,7 @@ static TBVideo *TBShortFromLockup(NSDictionary *lockup)
     if (!TBLooksLikeVideoId(v.videoId)) return nil;
     NSDictionary *overlay = TBDict(lockup[@"overlayMetadata"]);
     v.title = TBText(overlay[@"primaryText"]) ?: TBStr(lockup[@"accessibilityText"]);
-    v.viewsText = TBText(overlay[@"secondaryText"]);
+    v.viewsText = TBShortCountText(lockup);
     v.viewCount = TBNumberFromText(v.viewsText);
     v.thumbnailURL = TBThumbnailURL(lockup[@"thumbnailViewModel"]) ?: TBThumbnailURL(lockup[@"thumbnail"]);
     v.isShort = YES;
@@ -515,6 +516,16 @@ static void TBWalk(id node, NSMutableArray *items, NSMutableArray *continuations
                 item = TBPlaylistFromRenderer(r);
                 if ([key isEqualToString:@"radioRenderer"] || [key isEqualToString:@"compactRadioRenderer"]) [(TBPlaylist *)item setIsMix:YES];
             }
+            if ([item isKindOfClass:[TBVideo class]]) {
+                TBVideo *video = item;
+                id count = r[@"viewCount"];
+                if (!video.viewCount && [count respondsToSelector:@selector(longLongValue)]) video.viewCount = [count longLongValue];
+                if (video.isShort && !video.viewsText.length) {
+                    video.viewsText = TBShortCountText(r);
+                    if (!video.viewsText.length) TBReadVideoMetadata(video, TBStr(r[@"accessibilityText"]));
+                }
+                if (!video.viewCount) video.viewCount = TBNumberFromText(video.viewsText);
+            }
             if (item) [items addObject:item];
             continue;
         }
@@ -644,6 +655,17 @@ static NSString *TBCommentCountLabel(NSString *text)
 
 + (TBHTTPTask *)search:(NSString *)query filter:(NSString *)filter continuation:(NSString *)continuation completion:(TBItemsCompletion)completion
 {
+    return [self search:query filter:filter continuation:continuation shortsOnly:NO completion:completion];
+}
+
++ (TBHTTPTask *)popularShorts:(NSString *)continuation completion:(TBItemsCompletion)completion
+{
+    return [self search:@"#shorts" filter:nil continuation:continuation shortsOnly:YES completion:completion];
+}
+
++ (TBHTTPTask *)search:(NSString *)query filter:(NSString *)filter continuation:(NSString *)continuation
+            shortsOnly:(BOOL)shortsOnly completion:(TBItemsCompletion)completion
+{
     NSMutableDictionary *body = [NSMutableDictionary dictionary];
     if (continuation.length) body[@"continuation"] = continuation;
     else {
@@ -654,6 +676,18 @@ static NSString *TBCommentCountLabel(NSString *text)
         if (error) { completion(nil, nil, error); return; }
         NSString *next = nil;
         NSArray *items = [self itemsInNode:response continuation:&next];
+        if (shortsOnly) {
+            NSMutableArray *shorts = [NSMutableArray array];
+            for (id item in items) {
+                if (![item isKindOfClass:[TBVideo class]]) continue;
+                TBVideo *video = item;
+                if (!video.isShort && (video.lengthSeconds <= 0 || video.lengthSeconds > 60)) continue;
+                video.isShort = YES;
+                [shorts addObject:video];
+            }
+            completion(shorts, next, nil);
+            return;
+        }
         // YouTube pushes a shelf of two dozen shorts into the first page; here the videos, channels and playlists
         // come first and a handful of shorts follow (the Shorts tab is the place for them)
         NSMutableArray *regular = [NSMutableArray array], *shorts = [NSMutableArray array];
@@ -1438,7 +1472,8 @@ static NSString *TBGenerateCPN(void)
     for (NSNumber *rank in [trackRanks allValues]) info.bestAudioRank = MAX(info.bestAudioRank, rank.integerValue);
     NSMutableArray *progressive = [NSMutableArray array];
     for (NSDictionary *format in [TBPlayerClient progressiveFormatsFromFormats:formats trackRanks:trackRanks]) {
-        if ([TBUtils deviceIsOldGeneration] && ![TBMediaSelection legacyAVCLevelSupported:[TBMediaSelection codecsFromMIME:TBStr(format[@"mimeType"])] oldDevice:YES]) continue;
+        if (![TBSettings allowsProgressiveHeight:[TBPlayerClient progressiveHeightForFormat:format]
+            fps:TBDbl(format[@"fps"]) codecs:[TBMediaSelection codecsFromMIME:TBStr(format[@"mimeType"])]]) continue;
         TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
         candidate.url = [TBPlayerClient directURLForFormat:format];
         candidate.itag = TBInt(format[@"itag"]);
@@ -1515,7 +1550,8 @@ static NSString *TBGenerateCPN(void)
         [video ? dashVideo : dashAudio addObject:d];
     }
     [dashVideo sortUsingComparator:^NSComparisonResult(TBDashFormat *a, TBDashFormat *b) {
-        if (a.height != b.height) return a.height > b.height ? NSOrderedAscending : NSOrderedDescending;
+        NSInteger ah = MIN(a.width, a.height), bh = MIN(b.width, b.height);
+        if (ah != bh) return ah > bh ? NSOrderedAscending : NSOrderedDescending;
         if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
         return a.bitrate < b.bitrate ? NSOrderedAscending : (a.bitrate > b.bitrate ? NSOrderedDescending : NSOrderedSame);
     }];

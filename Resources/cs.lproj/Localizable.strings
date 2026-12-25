@@ -467,7 +467,11 @@
 "Paused" = "Pozastaveno";
 "Ended" = "Ukončeno";
 "Log file" = "Soubor protokolu";
-"Loudness" = "Hlasitost nahrávky";
+"No compatible video quality is available." = "Není dostupná žádná kompatibilní kvalita videa.";
+"Memory" = "Paměť";
+"Volume / Loudness" = "Hlasitost / úroveň";
+"Maximum: %dp%d. Automatic: up to %dp%d." = "Maximum: %dp%d. Automaticky: až %dp%d.";
+"Swipe up on the video to enter fullscreen. Swipe down in fullscreen to exit." = "Přejetím nahoru po videu přejdete na celou obrazovku. Přejetím dolů ji opustíte.";
 "Buffering" = "Načítání do paměti";
 "Viewport / Frames" = "Plocha / snímky";
 "Current / Optimal" = "Aktuální / optimální";

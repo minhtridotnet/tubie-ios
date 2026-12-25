@@ -1,4 +1,4 @@
-name: Build Tubie (iOS 5-10 universal + iOS 14 arm64)
+name: Build Tubie (iOS 5-14 universal + iOS 14 arm64)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
           clang -fobjc-arc -g -fsanitize=address,undefined -framework Foundation -Isrc/YouTube tools/check_comment_attachment.m src/YouTube/TBCommentAttachment.m -o /tmp/check-comment-attachment
           /tmp/check-comment-attachment
   build:
-    # One source tree, two packages: armv7 and arm64 for iOS 5-10 (Cydia, ipainstaller) and arm64 for iOS 14-17 (the .deb for
+    # One source tree, two packages: armv7 and arm64 for iOS 5-14 (Cydia, ipainstaller) and arm64 for iOS 14-17 (the .deb for
     # rootless jailbreaks, the IPA for TrollStore). THEOS_PACKAGE_SCHEME=rootless selects the latter in the Makefile.
     strategy:
       fail-fast: false

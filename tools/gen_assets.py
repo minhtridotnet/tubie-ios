@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+from launch_images import LAUNCH
 from PIL import Image, ImageDraw, ImageFont
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "Resources"
@@ -138,16 +139,6 @@ LOGOS = {
     "LaunchLogo.png": 100,
     "LaunchLogo@2x.png": 200,
     "LaunchLogo@3x.png": 300,
-}
-
-LAUNCH = {
-    "Default.png": (320, 480),
-    "Default@2x.png": (640, 960),
-    "Default-568h@2x.png": (640, 1136),
-    "Default-Portrait~ipad.png": (768, 1004),
-    "Default-Portrait@2x~ipad.png": (1536, 2008),
-    "Default-Landscape~ipad.png": (1024, 748),
-    "Default-Landscape@2x~ipad.png": (2048, 1496),
 }
 
 for name, size in ICONS.items():

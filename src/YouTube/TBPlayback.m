@@ -10,6 +10,28 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
 
+// Retain the full hardware-compatible ladder for the manual menu. Only probe eligible renditions.
+static NSArray *TBOrderedVariants(NSArray *variants, NSString *quality)
+{
+    int preferred = quality.intValue;
+    BOOL limit30 = [quality hasSuffix:@"p30"];
+    TBQualityPolicy policy = [TBSettings qualityPolicy];
+    NSMutableArray *eligible = [NSMutableArray array];
+    for (TBVariant *v in variants) {
+        NSInteger lines = [v qualityLines];
+        if (!TBQualityMatches(policy, (int)lines, v.frameRate, preferred, limit30)) continue;
+        [eligible addObject:v];
+    }
+    [eligible sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
+        if (a.audioRank != b.audioRank) return a.audioRank > b.audioRank ? NSOrderedAscending : NSOrderedDescending;
+        if ([a qualityLines] != [b qualityLines]) return [a qualityLines] > [b qualityLines] ? NSOrderedAscending : NSOrderedDescending;
+        if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
+        if (a.legacyValidated != b.legacyValidated) return a.legacyValidated ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    return eligible;
+}
+
 // Validate the first compatible rendition and audio group for legacy devices or finished broadcasts.
 // Other qualities are checked by the media proxy when selected, avoiding a request for every rendition.
 @interface TBHLSFetch : NSObject
@@ -19,6 +41,7 @@
 @property (nonatomic, copy) NSDictionary *headers;
 @property (nonatomic, copy) NSString *userAgent;
 @property (nonatomic, strong) NSArray *variants;
+@property (nonatomic, strong) NSArray *probes;
 @property (nonatomic, strong) NSArray *audio;
 @property (nonatomic, strong) NSMutableSet *badURLs;
 @property (nonatomic, strong) NSMutableSet *badGroups;
@@ -110,20 +133,10 @@
             for (TBAudioRendition *alternate in r.alternates) alternate.mediaUserAgent = self.userAgent;
         }
         self.audio = audio;
-        // Within the best audio rank try the preferred resolution first, then lower or higher alternatives.
-        NSInteger preferred = [[TBSettings preferredQuality] integerValue];
-        if (preferred <= 0) preferred = 720;
-        [playable sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
-            if (a.audioRank != b.audioRank) return a.audioRank > b.audioRank ? NSOrderedAscending : NSOrderedDescending;
-            NSInteger ah = [a qualityLines], bh = [b qualityLines];
-            BOOL af = ah <= preferred, bf = bh <= preferred;
-            if (af != bf) return af ? NSOrderedAscending : NSOrderedDescending;
-            if (ah != bh) return af ? (ah > bh ? NSOrderedAscending : NSOrderedDescending) : (ah < bh ? NSOrderedAscending : NSOrderedDescending);
-            return a.frameRate > b.frameRate ? NSOrderedAscending : (a.frameRate < b.frameRate ? NSOrderedDescending : NSOrderedSame);
-        }];
         self.variants = playable;
+        self.probes = TBOrderedVariants(playable, [TBSettings preferredQuality]);
         if (!self.recording && self.expectedDuration < 3600 && (![UIDevice currentDevice].systemVersion.length || [UIDevice currentDevice].systemVersion.integerValue >= 10)) {
-            if (playable.count) [self select:playable.firstObject];
+            if (self.probes.count) [self select:self.probes.firstObject];
             else [self finish:nil audio:nil error:[TBPlayback badPlaylistError]];
         } else [self checkNext];
     }];
@@ -133,11 +146,11 @@
 {
     if (![self active]) return;
     // A few small manifests at most: rate-limited connections should not download a whole HLS ladder.
-    if (self.next >= self.variants.count || self.attempts >= (self.recording ? 4 : 3)) {
+    if (self.next >= self.probes.count || self.attempts >= (self.recording ? 4 : 3)) {
         [self finish:nil audio:nil error:[TBPlayback badPlaylistError]];
         return;
     }
-    TBVariant *variant = self.variants[self.next++];
+    TBVariant *variant = self.probes[self.next++];
     if ([self.badURLs containsObject:variant.url] || (variant.audioGroup.length && [self.badGroups containsObject:variant.audioGroup])) {
         [self checkNext];
         return;
@@ -278,15 +291,9 @@
 + (BOOL)deviceCanPlay:(TBVariant *)variant
 {
     if (![TBMediaSelection codecs:variant.codecs requireVideo:YES requireAudio:!variant.audioGroup.length]) return NO;
-    BOOL old = [TBUtils deviceIsOldGeneration];
-    if ([UIDevice currentDevice].systemVersion.integerValue < 11 && ![TBMediaSelection legacyAVCLevelSupported:variant.codecs oldDevice:old]) return NO;
-    NSInteger height = [variant qualityLines];   // (an upright 720x1280 short takes the decoder what a 1280x720 picture does)
-    double fps = variant.frameRate > 0 ? variant.frameRate : 30;
-    if (old) return height <= 720 && fps <= 30.5;
-    // A5 and A6: H.264 High Profile up to level 4.1, 1080p30. 1080p60 (level 4.2) is beyond them; 720p60 fits.
-    if (height > 1080 || fps > 60.5) return NO;
-    if (height >= 1080 && fps > 30.5) return NO;
-    return YES;
+    TBQualityPolicy policy = [TBSettings qualityPolicy];
+    return [TBMediaSelection AVCLevelSupported:variant.codecs maximum:policy.avcLevel] &&
+        TBQualityAllows(policy, (int)[variant qualityLines], variant.frameRate, NO);
 }
 
 + (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)userAgent recording:(BOOL)recording duration:(NSTimeInterval)duration completion:(void (^)(NSArray *variants, NSArray *audio, NSError *error))completion
@@ -416,15 +423,7 @@
 {
     TBHTTPTask *task = [[TBHTTPTask alloc] init];
     TBMediaProxy *proxy = [TBMediaProxy shared];
-    NSInteger preferred = [[TBSettings preferredQuality] integerValue];
-    if (preferred <= 0) preferred = 720;
-    NSArray *ordered = [variants sortedArrayUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
-        NSInteger ah = [a qualityLines], bh = [b qualityLines];
-        BOOL af = ah <= preferred, bf = bh <= preferred;
-        if (af != bf) return af ? NSOrderedAscending : NSOrderedDescending;
-        if (ah != bh) return af ? (ah > bh ? NSOrderedAscending : NSOrderedDescending) : (ah < bh ? NSOrderedAscending : NSOrderedDescending);
-        return NSOrderedSame;
-    }];
+    NSArray *ordered = TBOrderedVariants(variants, [TBSettings preferredQuality]);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         @autoreleasepool {
             if (task.isCancelled) return;
@@ -471,11 +470,7 @@
 
 + (TBVariant *)variantFrom:(NSArray *)variants forQuality:(NSString *)quality
 {
-    if (!variants.count || !quality.length || [quality isEqualToString:TBQualityAuto]) return nil;
-    NSInteger wanted = [quality integerValue];
-    if (wanted <= 0) return nil;
-    for (TBVariant *v in variants) if ([v qualityLines] <= wanted) return v;   // (highest first)
-    return variants.lastObject;
+    return TBOrderedVariants(variants, quality).firstObject;
 }
 
 + (NSString *)masterPlaylistForVariants:(NSArray *)variants audio:(NSArray *)audio startingWith:(TBVariant *)first
@@ -491,6 +486,7 @@
     for (TBAudioRendition *r in audio) {
         if (![groupsUsed containsObject:r.groupId] || [groupsWritten containsObject:r.groupId]) continue;
         NSString *proxied;
+        if (!r.dash) [proxy registerPlaylist:r.url audio:YES];
         if (r.dash) proxied = [proxy proxyURLForDashFormat:r.dash];
         else if (r.recordingDuration > 0 && r.url.length) proxied = [proxy proxyURLForRecordingPlaylist:[NSURL URLWithString:r.url] userAgent:r.mediaUserAgent duration:r.recordingDuration];
         else proxied = [proxy proxyURLForURL:[NSURL URLWithString:r.url] userAgent:r.mediaUserAgent];
@@ -503,6 +499,7 @@
     }
     for (TBVariant *v in ordered) {
         NSString *proxied;
+        if (!v.dash) [proxy registerPlaylist:v.url audio:NO];
         if (v.dash) proxied = [proxy proxyURLForDashFormat:v.dash];
         else if (v.recordingDuration > 0) proxied = [proxy proxyURLForRecordingPlaylist:[NSURL URLWithString:v.url] userAgent:v.mediaUserAgent duration:v.recordingDuration];
         else proxied = [proxy proxyURLForURL:[NSURL URLWithString:v.url] userAgent:v.mediaUserAgent];
@@ -539,21 +536,16 @@
     source.selectedVariant = nil;
     NSArray *variants = [source availableVariants];
     if (variants.count && !(progressive && source.progressiveURL.length && !source.audioChoice)) {
-        // One rendition per master, chosen here - a multi-rendition ladder does not work: iOS 6's player picks the
-        // initial variant by a low bandwidth guess and never climbs, so every video sat at 480p. "Auto" means the
-        // highest the device plays comfortably (720p; 1080p30 is heavy on the iPad 2 but stays in the quality menu).
+        // Legacy AVPlayer stays on its first master rendition. Choose one explicitly.
         TBVariant *v = [self variantFrom:variants forQuality:quality];
-        BOOL isAuto = (v == nil);
-        if (isAuto) {
-            for (TBVariant *candidate in variants) if (candidate.legacyValidated) { v = candidate; break; }
-            if (!v) v = [self variantFrom:variants forQuality:@"720"] ?: variants.firstObject;
-        }
+        if (!v) return nil;
+        BOOL isAuto = !quality.intValue;
         NSArray *audio = source.audioRenditions;
         if ([source.audioChoice isKindOfClass:[TBAudioRendition class]]) audio = @[source.audioChoice];
         NSString *master = [self masterPlaylistForVariants:@[ v ] audio:audio startingWith:v];
         source.selectedVariant = v;
         if (chosen) *chosen = isAuto ? nil : v;   // (nil keeps the quality menu on "Auto")
-        if (title) *title = isAuto ? L(@"Auto") : [v title];
+        if (title) *title = isAuto ? [NSString stringWithFormat:@"%@ (%@)", L(@"Auto"), [v title]] : [v title];
         NSRange itag = [v.url rangeOfString:@"/itag/"];
         NSString *itagStr = itag.location != NSNotFound ? [v.url substringWithRange:NSMakeRange(itag.location + 6, MIN((NSUInteger)4, v.url.length - itag.location - 6))] : @"?";
         TBPlaybackLog(@"Playback: single rendition %@ %ldx%ld itag %@%@", [v title], (long)v.width, (long)v.height, itagStr, v.dash ? @" (dash)" : @" (hls)");
@@ -564,7 +556,10 @@
     NSString *progressiveURL = choice ? choice.url : source.progressiveURL;
     NSInteger height = choice ? choice.height : source.progressiveHeight;
     if (progressiveURL.length && ![source.audioChoice isKindOfClass:[TBAudioRendition class]]) {
-        if (title) *title = height > 0 ? [NSString stringWithFormat:@"%ldp", (long)height] : L(@"Video");
+        if (title) {
+            NSString *label = height > 0 ? [NSString stringWithFormat:@"%ldp", (long)height] : L(@"Video");
+            *title = !progressive && !quality.intValue ? [NSString stringWithFormat:@"%@ (%@)", L(@"Auto"), label] : label;
+        }
         NSString *url = [proxy proxyURLForMP4URL:[NSURL URLWithString:progressiveURL] userAgent:source.progressiveUserAgent];
         return url ? [NSURL URLWithString:url] : nil;
     }

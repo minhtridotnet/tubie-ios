@@ -335,6 +335,9 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 @property (nonatomic) NSUInteger rateProbeMisses;
 @property (nonatomic) BOOL handedOffPlayback;
 @property (nonatomic) BOOL minimizeDragging;
+@property (nonatomic) BOOL fullscreenDragging;
+@property (nonatomic) CGRect fullscreenStartFrame;
+@property (nonatomic) BOOL fullscreenControlsVisible;
 @property (nonatomic) BOOL completingMinimizeDrag;
 @property (nonatomic, strong) UIImageView *minimizeBackdrop;
 @property (nonatomic, strong) UIView *minimizeBar;
@@ -531,6 +534,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)viewWillDisappear:(BOOL)animated
 {
     [super viewWillDisappear:animated];
+    [self cancelFullscreenDrag];
     self.watchVisible = NO;
     self.playerView.statsView.hidden = YES;
     [self resetPanelTransition];
@@ -552,6 +556,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)willAnimateRotationToInterfaceOrientation:(UIInterfaceOrientation)orientation duration:(NSTimeInterval)duration
 {
     [super willAnimateRotationToInterfaceOrientation:orientation duration:duration];
+    [self cancelFullscreenDrag];
     [self resetPanelTransition];
     [self cancelAutoplay];
     if (self.minimizeDragging && !self.completingMinimizeDrag) [self resetMinimizeDrag];
@@ -581,7 +586,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
 - (void)viewWillLayoutSubviews
 {
     [super viewWillLayoutSubviews];
-    if (self.minimizeDragging) return;
+    if (self.minimizeDragging || self.fullscreenDragging) return;
     if (self.expandingSession) return;
     CGRect b = self.view.bounds;
     if (UIInterfaceOrientationIsPortrait(self.interfaceOrientation)) self.suppressLandscapeFullscreen = NO;
@@ -1089,11 +1094,16 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     if (self.manualMP4 && (self.source.progressiveHeight != 360 || !self.source.progressiveURL.length || self.source.audioChoice)) self.manualMP4 = NO;
     self.speedMP4 = !self.source.audioChoice && self.source.progressiveURL.length && (self.manualMP4 || [self rateNeedsMP4:self.playbackRate]);
     NSURL *url = [TBPlayback playerURLForSource:self.source quality:self.quality progressive:self.speedMP4 chosen:&chosen title:&title];
+    if (!url && self.source.hasHLS && !self.source.audioChoice && !self.quality.intValue &&
+        ![TBPlayback variantFrom:[self.source availableVariants] forQuality:self.quality]) {
+        [self handlePlaybackFailure:TBMakeError(TBErrorAPI, L(@"No compatible video quality is available."))];
+        return;
+    }
     if (!url && (self.audioSwitchPending || self.source.audioChoice)) { [self handlePlaybackFailure:TBMakeError(TBErrorNetwork, L(@"Audio track unavailable."))]; return; }
     if (!url) { [self failWithError:TBMakeError(TBErrorNetwork, L(@"The local video proxy could not start."))]; return; }
     self.currentVariant = chosen;
     self.proxyGeneration = proxy.generation;
-    self.playerView.qualityTitle = (self.speedMP4 || !self.source.hasHLS) && self.source.progressiveHeight == 360 && !self.source.audioChoice ? @"360p (MP4)" : (title ?: @"");
+    [self updateQualityTitle];
     [self updateSpeedTitle];
     NSMutableArray *names = [NSMutableArray array];
     for (TBVariant *v in self.source.variants) [names addObject:[v title]];
@@ -1473,6 +1483,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                 double seek = self.pendingSeek;
                 self.pendingSeek = -1;
                 self.ignoreJumpsUntil = CACurrentMediaTime() + 3;
+                [[TBMediaProxy shared] resetBufferEstimate];
                 [self.player seekToTime:CMTimeMakeWithSeconds(seek, 600)];
             }
             // (at the chosen speed; a paused video stays paused)
@@ -1868,8 +1879,8 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         NSMutableArray *alternatives = [self.source.variants mutableCopy];
         [alternatives removeObjectIdenticalTo:failed];
         self.source.variants = alternatives;
-        excludeFamily = !alternatives.count;
-        if (alternatives.count && self.archiveRenditionRetries < 2) {
+        excludeFamily = ![TBPlayback variantFrom:alternatives forQuality:self.quality];
+        if (!excludeFamily && self.archiveRenditionRetries < 2) {
             self.archiveRenditionRetries++;
             double position = self.pendingSeek >= 0 ? self.pendingSeek : CMTimeGetSeconds(self.player.currentTime);
             self.pendingSeek = isfinite(position) && position >= 0 ? position : 0;
@@ -1973,6 +1984,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     self.lastProgressTime = [NSDate timeIntervalSinceReferenceDate];
     self.ignoreJumpsUntil = CACurrentMediaTime() + 3;
+    [[TBMediaProxy shared] resetBufferEstimate];
     [self.player seekToTime:CMTimeMakeWithSeconds(MAX(0, seconds), 600)];
 }
 
@@ -2107,11 +2119,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     self.playerView.minimizeButtonHidden = NO;
     self.speedMP4 = session.speedMP4;
     self.manualMP4 = session.manualMP4;
-    if (self.speedMP4 || !self.source.hasHLS) {
-        TBProgressiveFormat *manual = [self.source.audioChoice isKindOfClass:[TBProgressiveFormat class]] ? self.source.audioChoice : nil;
-        NSInteger height = manual ? manual.height : self.source.progressiveHeight;
-        self.playerView.qualityTitle = height > 0 ? [NSString stringWithFormat:@"%ldp", (long)height] : L(@"Video");
-    } else self.playerView.qualityTitle = self.currentVariant ? [self.currentVariant title] : L(@"Auto");
+    [self updateQualityTitle];
     [self updateSpeedTitle];
 
     self.player = session.player;
@@ -2160,6 +2168,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
             [self switchSourceForRate];
             if (self.item == item && self.pendingSeek >= 0) {
                 self.ignoreJumpsUntil = CACurrentMediaTime() + 3;
+                [[TBMediaProxy shared] resetBufferEstimate];
                 [self.player seekToTime:CMTimeMakeWithSeconds(self.pendingSeek, 600)];
                 self.pendingSeek = -1;
             }
@@ -2542,6 +2551,7 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
                         return;
                     }
                     self.ignoreJumpsUntil = CACurrentMediaTime() + 3;
+                    [[TBMediaProxy shared] resetBufferEstimate];
                     [self.player seekToTime:CMTimeMakeWithSeconds(seg.end, 600)];
                     self.skipLabel.text = [NSString stringWithFormat:L(@"Skipped: %@"), [seg title]];
                     self.skipLabel.hidden = NO;
@@ -2849,24 +2859,38 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }];
 }
 
+- (void)updateQualityTitle
+{
+    TBVariant *variant = self.source.selectedVariant;
+    NSString *label = [variant title];
+    if (!variant) {
+        TBProgressiveFormat *track = [self.source.audioChoice isKindOfClass:[TBProgressiveFormat class]] ? self.source.audioChoice : nil;
+        NSInteger height = track ? track.height : self.source.progressiveHeight;
+        label = height > 0 ? [NSString stringWithFormat:@"%ldp", (long)height] : L(@"Video");
+        if (self.manualMP4 || self.speedMP4) label = [label stringByAppendingString:@" (MP4)"];
+    }
+    self.playerView.qualityTitle = self.quality.intValue || self.speedMP4 ? label :
+        [NSString stringWithFormat:@"%@ (%@)", L(@"Auto"), label];
+}
+
 - (void)showQualitySheetFrom:(UIView *)anchor
 {
     UIActionSheet *sheet = [[RetroActionSheet alloc] initWithTitle:L(@"Quality") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:nil];
     NSMutableArray *choices = [NSMutableArray array];
-    if (self.source.hasHLS) {
+    if (self.source.hasHLS || !self.quality.intValue) {
         [choices addObject:TBQualityAuto];
-        [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", L(@"Auto"), (!self.currentVariant && !self.speedMP4) ? @" \u2713" : @""]];
+        [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", (!self.quality.intValue && !self.speedMP4) ? self.playerView.qualityTitle : L(@"Auto"), (!self.quality.intValue && !self.speedMP4) ? @" \u2713" : @""]];
         for (TBVariant *v in [self.source availableVariants]) {
             NSString *key = [v qualityKey];
             if ([choices containsObject:key]) continue;
             [choices addObject:key];
-            [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", [v title], !self.speedMP4 && [key isEqualToString:self.quality] ? @" \u2713" : @""]];
+            [sheet addButtonWithTitle:[NSString stringWithFormat:@"%@%@", [v title], !self.speedMP4 && [key isEqualToString:[self.currentVariant qualityKey]] ? @" \u2713" : @""]];
         }
     }
     if (self.source.progressiveURL.length && self.source.progressiveHeight == 360 && !self.source.audioChoice && !self.source.isLive) {
         [choices addObject:@"mp4-360"];
-        [sheet addButtonWithTitle:[NSString stringWithFormat:@"360p (MP4)%@", self.speedMP4 || !self.source.hasHLS ? @" \u2713" : @""]];
-    } else if (!self.source.hasHLS) {
+        [sheet addButtonWithTitle:[NSString stringWithFormat:@"360p (MP4)%@", self.speedMP4 ? @" \u2713" : @""]];
+    } else if (!self.source.hasHLS && !choices.count) {
         [choices addObject:self.quality ?: TBQualityAuto];
         [sheet addButtonWithTitle:self.playerView.qualityTitle ?: L(@"Video")];
     }
@@ -2916,6 +2940,59 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         TBModernRotateToOrientation(self, UIInterfaceOrientationLandscapeRight);
 }
 
+- (void)cancelFullscreenDrag
+{
+    if (!self.fullscreenDragging) return;
+    self.fullscreenDragging = NO;
+    self.playerView.frame = self.fullscreenStartFrame;
+    [self.playerView showControls:self.fullscreenControlsVisible animated:NO];
+    [self.view setNeedsLayout];
+}
+
+- (void)playerView:(TBPlayerView *)view fullscreenDrag:(UIPanGestureRecognizer *)gesture
+{
+    BOOL exiting = [self videoFillsScreen];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        if (self.minimizeDragging || self.expandingSession || !self.watchVisible) return;
+        [self resetPanelTransition];
+        [self cancelAutoplay];
+        self.fullscreenDragging = YES;
+        self.fullscreenStartFrame = view.frame;
+        self.fullscreenControlsVisible = view.controlsVisible;
+        [view showControls:NO animated:NO];
+    }
+    if (!self.fullscreenDragging) return;
+    CGFloat direction = exiting ? 1 : -1;
+    CGFloat distance = direction * [gesture translationInView:self.view].y;
+    CGFloat progress = MAX(0, MIN(1, distance / MAX(120, self.view.bounds.size.height * 0.45)));
+    if (gesture.state == UIGestureRecognizerStateChanged || gesture.state == UIGestureRecognizerStateBegan) {
+        CGRect start = self.fullscreenStartFrame;
+        CGRect end = self.view.bounds;
+        if (exiting) {
+            CGFloat top = TBModernTopInset(self.view, 20);
+            end = TBWatchVideoFrame(end, top, [TBSettings cinemaMode]);
+        }
+        view.frame = CGRectMake(start.origin.x + (end.origin.x - start.origin.x) * progress,
+                                start.origin.y + (end.origin.y - start.origin.y) * progress,
+                                start.size.width + (end.size.width - start.size.width) * progress,
+                                start.size.height + (end.size.height - start.size.height) * progress);
+        [self layoutOverlays];
+        return;
+    }
+    CGFloat speed = direction * [gesture velocityInView:self.view].y;
+    BOOL commit = gesture.state == UIGestureRecognizerStateEnded && (progress >= 1.0 / 3 || (distance > 20 && speed > 650));
+    if (commit) {
+        self.fullscreenDragging = NO;
+        [self playerViewDidTapFullscreen:view];
+        [view showControls:self.fullscreenControlsVisible animated:YES];
+    } else {
+        [UIView animateWithDuration:0.2 animations:^{
+            [self cancelFullscreenDrag];
+            [self.view layoutIfNeeded];
+        }];
+    }
+}
+
 - (void)playerViewDidTapFullscreen:(TBPlayerView *)view
 {
     [self resetPanelTransition];
@@ -2937,7 +3014,10 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
     }
     self.playerView.fullscreen = self.fullscreen;
     [self updateStatusBar];
-    [UIView animateWithDuration:0.25 animations:^{ [self.view setNeedsLayout]; [self.view layoutIfNeeded]; }];
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+    } completion:nil];
 }
 
 - (void)playerViewDidTapChannel:(TBPlayerView *)view
@@ -3007,7 +3087,21 @@ typedef NS_ENUM(NSInteger, TBWatchSection) {
         NSString *quality = self.qualityChoices[(NSUInteger)buttonIndex];
         BOOL mp4 = [quality isEqualToString:@"mp4-360"];
         if (mp4 && (!self.source.progressiveURL.length || self.source.progressiveHeight != 360 || self.source.audioChoice)) return;
-        if (!self.source.hasHLS) return; // already playing the only available direct stream
+        if (!self.source.hasHLS) {
+            if (mp4) {
+                self.manualMP4 = YES;
+                self.speedMP4 = YES;
+                [self updateQualityTitle];
+                return;
+            }
+            if ([quality isEqualToString:self.quality] && !self.manualMP4) return;
+            self.manualMP4 = NO;
+            self.speedMP4 = NO;
+            self.quality = quality;
+            [TBSettings setPreferredQuality:quality];
+            [self updateQualityTitle];
+            return;
+        }
         [self.qualityProbeTask cancel]; self.qualityProbeTask = nil; self.qualityProbeGeneration++;
         if (mp4 && !self.manualMP4) { [self selectVerifiedMP4]; return; }
         if (mp4 == self.manualMP4 && (mp4 || ([quality isEqualToString:self.quality] && !self.speedMP4))) return;

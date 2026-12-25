@@ -1,4 +1,5 @@
 """Check the signed device executables in the actual IPA and DEB before upload."""
+from launch_images import LAUNCH, PHONE, PAD
 import plistlib
 import struct
 import subprocess
@@ -86,12 +87,17 @@ def verify(ipa, deb, modern, ldid):
             if modern:
                 assert "UILaunchScreen" in info and not any(n.startswith(prefix + "Default") for n in archive.namelist())
             else:
-                assert any(n.startswith(prefix + "Default") for n in archive.namelist())
+                assert info["UILaunchImages~iphone"] == PHONE and info["UILaunchImages~ipad"] == PAD
+                for name, size in LAUNCH.items():
+                    png = archive.read(prefix + name)
+                    assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == size
+                    assert png == (app / name).read_bytes()
             inspect(archive.read(prefix + "Tubie"), modern, True, ldid, temp)
         inspect((app / "Tubie").read_bytes(), modern, False, ldid, temp)
         def field(name):
             return subprocess.check_output(["dpkg-deb", "-f", str(deb), name], text=True).strip()
         assert field("Architecture") == ("iphoneos-arm64" if modern else "iphoneos-arm")
+        assert field("Depends") == ("firmware (>= 15.0)" if modern else "firmware (>= 5.0), firmware (<< 15.0)")
         assert field("Version") == info["CFBundleVersion"] == info["CFBundleShortVersionString"]
         assert field("Package") == IDENTIFIER
         for name in ("Conflicts", "Replaces", "Provides"):

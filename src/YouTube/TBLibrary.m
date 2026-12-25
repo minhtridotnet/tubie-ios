@@ -111,6 +111,7 @@ static const NSTimeInterval TBFeedCacheSeconds = 300;
 
 @interface TBLibrary ()
 @property (nonatomic, strong) NSMutableArray *subscriptionList;    // TBChannel
+@property (nonatomic, strong) NSMutableDictionary *pendingAvatars;
 @property (nonatomic, strong) NSMutableArray *historyList;         // TBVideo
 @property (nonatomic, strong) NSMutableArray *laterList;           // TBVideo
 @property (nonatomic, strong) NSArray *feed;
@@ -152,7 +153,13 @@ static const NSTimeInterval TBFeedCacheSeconds = 300;
     NSMutableArray *dicts = [NSMutableArray array];
     for (id item in list) [dicts addObject:[item dictionary]];
     NSString *path = [self pathFor:name];
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0), ^{
+    static dispatch_queue_t writes;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        writes = dispatch_queue_create("com.minhtridotnet.tubie.library", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(writes, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
+    });
+    dispatch_async(writes, ^{
         [dicts writeToFile:path atomically:YES];
     });
 }
@@ -278,9 +285,22 @@ static const NSTimeInterval TBFeedCacheSeconds = 300;
 - (void)cacheHistoryAvatars:(NSDictionary *)byChannel
 {
     if (!byChannel.count) return;
+    if (!self.pendingAvatars) {
+        self.pendingAvatars = [NSMutableDictionary dictionary];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [self persistHistoryAvatars];
+        });
+    }
+    [self.pendingAvatars addEntriesFromDictionary:byChannel];
+}
+
+- (void)persistHistoryAvatars
+{
+    NSDictionary *byChannel = self.pendingAvatars;
+    self.pendingAvatars = nil;
     BOOL changed = NO;
     for (TBVideo *video in self.historyList) {
-        if (video.channelAvatarURL.length || !video.channelId.length) continue;
+        if (!video.channelId.length) continue;
         NSString *url = byChannel[video.channelId];
         if (!url.length) continue;
         video.channelAvatarURL = url;

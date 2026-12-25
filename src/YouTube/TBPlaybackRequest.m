@@ -4,6 +4,11 @@
 #import "TBResolver.h"
 #import "TBMediaSelection.h"
 #import <math.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import "TBSettings.h"
+#import "TBCommon.h"
+#endif
 
 // Older native adaptive clients can supply URLs that stop serving after about one minute.
 static const NSTimeInterval TBRemuxMaxSeconds = 55;
@@ -267,6 +272,9 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 
 - (BOOL)acceptRemuxInfo:(TBPlayerInfo *)info variants:(NSArray *)variants key:(NSString *)key
 {
+#if TARGET_OS_IPHONE
+    if (![TBPlayback variantFrom:variants forQuality:[TBSettings preferredQuality]]) return NO;
+#endif
     [self useInfo:info];
     self.source.variants = variants;
     TBAudioRendition *sound = [[TBAudioRendition alloc] init];
@@ -380,6 +388,12 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         if (![self isCurrentOperation:operation]) return;
         self.inner = nil;
         variants = [self remainingRecordingVariants:variants key:key];
+#if TARGET_OS_IPHONE
+        if (![TBPlayback variantFrom:variants forQuality:[TBSettings preferredQuality]]) {
+            variants = nil;
+            if (!error) error = TBMakeError(TBErrorAPI, L(@"No compatible video quality is available."));
+        }
+#endif
         if (!variants.count || error) {
             self.lastError = error ?: [TBPlayback badPlaylistError];
             [self continueAfterHLS:info action:action];
@@ -468,6 +482,14 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         self.resolverFormats = [formats isKindOfClass:[NSDictionary class]] ? formats : nil;
         TBPlayerInfo *info = [TBResolver playerInfoFromResponse:response videoId:self.videoId];
         info.sourceIdentifier = @"resolver";
+#if TARGET_OS_IPHONE
+        TBProgressiveFormat *mp4 = info.progressiveCandidates.firstObject;
+        if (info.progressiveURL.length && ![TBSettings allowsProgressiveHeight:info.progressiveHeight fps:mp4.frameRate codecs:mp4.codecs]) {
+            info.progressiveURL = nil;
+            info.progressiveCandidates = nil;
+            info.progressiveHeight = 0;
+        }
+#endif
         if (self.recordingOnly && !TBRecordingCandidate(info)) {
             self.resolverFormats = nil;
             [self considerResolverAlternatives:nil];

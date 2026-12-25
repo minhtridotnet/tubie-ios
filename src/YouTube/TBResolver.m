@@ -57,6 +57,7 @@ static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
         TBProgressiveFormat *candidate = [[TBProgressiveFormat alloc] init];
         candidate.url = info.progressiveURL; candidate.height = info.progressiveHeight;
         candidate.codecs = playCodecs;
+        candidate.frameRate = TBResolverNumber(response[@"playFps"]);
         candidate.itag = TBResolverInteger(response[@"playItag"]);
         candidate.duration = info.lengthSeconds;
         candidate.audioRank = info.progressiveAudioRank;
@@ -102,6 +103,7 @@ static TBAudioRank TBResolverAudioRank(id value, id track, id defaultAudio)
     [videos sortUsingComparator:^NSComparisonResult(TBDashFormat *a,TBDashFormat *b) {
         NSInteger ah=MIN(a.width,a.height), bh=MIN(b.width,b.height);
         if (ah != bh) return ah>bh ? NSOrderedAscending : NSOrderedDescending;
+        if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
         return a.bitrate>b.bitrate ? NSOrderedAscending : (a.bitrate<b.bitrate ? NSOrderedDescending : NSOrderedSame);
     }];
     info.dashAudio=audio;info.dashVideo=videos;

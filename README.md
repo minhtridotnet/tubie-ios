@@ -2,7 +2,7 @@
 
 Originally created by **Samcejko**. Maintained by **minhtridotnet**, starting with version 0.5.8.
 
-**A YouTube client for jailbroken iOS 5–10.** The YouTube that shipped with iOS 6 stopped working years ago and the
+**A YouTube client for jailbroken iOS 5–14.** The YouTube that shipped with iOS 6 stopped working years ago and the
 website no longer loads in its Safari; Tubie brings the content back in the look of the system itself. A second
 build of the same sources runs on **64-bit devices with iOS 14–17** (rootless jailbreaks and
 TrollStore), with the same iOS 6 look.
@@ -30,7 +30,7 @@ TrollStore), with the same iOS 6 look.
 - Light and dark theme in the iOS 6 style, English and Czech
 - Own TLS 1.2 stack (Mbed TLS) and HTTP client: YouTube's servers only accept ciphers iOS 6 never had
 
-Hardware tested on an iPad 2 with iOS 6.1.3 and an iPhone X with iOS 16.7.16. The classic build targets iOS 5.0–10.x. The new arm64 slice and the iOS 14.4.1 launch changes await device testing.
+Hardware tested on an iPad 2 with iOS 6.1.3 and an iPhone X with iOS 16.7.16. The universal classic package accepts iOS 5.0–14.x. Its IPA has launched on an iPhone 6s Plus with iOS 14.4.1. The separate rootless build remains untested.
 
 iOS 5 uses the bundled PSTCollectionView grid and a pull-to-refresh fallback. Earlier table-cell reuse, image stretching and rotation APIs keep the same layout and classic iOS 6 artwork.
 
@@ -42,7 +42,7 @@ The local media proxy provides modern TLS and converts H.264/AAC adaptive MP4 fr
 
 ### Quality and speed
 
-The player offers compatible H.264 qualities up to the device's decoder limits. Auto selects up to 720p; 1080p30 is available on compatible hardware. Native HLS and live streams are also supported. Without a working resolver, fallback availability depends on the formats YouTube supplies.
+The player offers compatible H.264 qualities up to the device's decoder limits. Auto selects up to 360p on the iPhone 3GS and iPod touch 3, 480p on the iPhone 4 and iPod touch 4, and 720p on the iPad 1. A5 devices support 1080p30 and A6 or newer support 1080p60. Auto caps small A5 screens and 640×1136 A6 or newer screens at 720p60. Native HLS and live streams are also supported. Without a working resolver, fallback availability depends on the formats YouTube supplies.
 
 On iOS 6, changing HLS speed requires a progressive MP4 fallback, when available; it can reload the stream and reduce quality. Modern devices change playback speed directly.
 
@@ -73,7 +73,7 @@ path for system packages and `tubie:` URL scheme, so install only one at a time.
    The `.deb` works too (`dpkg -i`, then `su mobile -c uicache`) and installs into `/Applications`; do not keep
    both installed at once.
 
-On iOS 14–17 (64-bit), use the separate modern package. The classic package targets iOS 5–10. With a rootless jailbreak on iOS 15 or later, add the same repository in Sileo or Zebra, or install the
+Use the universal classic package for rootful installations on iOS 5–14. The modern IPA targets iOS 14+. With a rootless jailbreak on iOS 15 or later, add the same repository in Sileo or Zebra, or install the
 `iphoneos-arm64` `.deb` with `dpkg -i` (it goes into `/var/jb/Applications`); without a jailbreak open
 `Tubie-<version>-arm64.ipa` in [TrollStore](https://github.com/opa334/TrollStore). The same app, the same iOS 6 look.
 

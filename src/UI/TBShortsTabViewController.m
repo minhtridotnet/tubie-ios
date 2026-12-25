@@ -3,6 +3,7 @@
 #import "TBLibrary.h"
 #import "TBTheme.h"
 #import "TBCommon.h"
+#import "TBShortMetadata.h"
 
 static NSString * const TBChannelShortsParams = @"EgZzaG9ydHPyBgUKA5oBAA%3D%3D";
 
@@ -16,6 +17,7 @@ static NSString * const TBChannelShortsParams = @"EgZzaG9ydHPyBgUKA5oBAA%3D%3D";
 {
     self = [super initWithStyle:TBGridStyleShorts loader:nil];
     if (self) {
+        self.pageSize = TBShortPageSize(TBIsPad());
         self.title = L(@"Shorts");
         self.emptyText = L(@"No shorts found.");
         [self useSource:0];
@@ -51,30 +53,43 @@ static NSString * const TBChannelShortsParams = @"EgZzaG9ydHPyBgUKA5oBAA%3D%3D";
     if (source == 0) {
         // the search for "shorts" in the user's language returns shelves of them
         [self setLoader:^TBHTTPTask *(NSString *continuation, TBItemsCompletion completion) {
-            return [TBInnertube search:@"#shorts" filter:nil continuation:continuation completion:^(NSArray *items, NSString *next, NSError *error) {
-                if (error) { completion(nil, nil, error); return; }
-                NSMutableArray *shorts = [NSMutableArray array];
-                for (id item in items) if ([item isKindOfClass:[TBVideo class]] && ([(TBVideo *)item isShort] || [(TBVideo *)item lengthSeconds] <= 60)) { [(TBVideo *)item setIsShort:YES]; [shorts addObject:item]; }
-                completion(shorts, next, nil);
+            return [TBInnertube popularShorts:continuation completion:^(NSArray *items, NSString *next, NSError *error) {
+                TBApplyShortCounts(items);
+                completion(items, next, error);
             }];
         } andReload:NO];
         self.emptyText = L(@"No shorts found.");
         return;
     }
-    // the shorts of the subscribed channels (the first dozen of them), newest first per channel
+    // Fetch a few channels at a time. Requeue their continuations behind channels still waiting.
+    __block NSMutableArray *pendingPages;
+    __block NSUInteger pageNumber;
+    __block NSMutableSet *tokens;
     [self setLoader:^TBHTTPTask *(NSString *continuation, TBItemsCompletion completion) {
-        NSArray *channels = [[TBLibrary shared] subscriptions];
-        if (!channels.count || continuation.length) { TBMain(^{ completion(@[], nil, nil); }); return nil; }
-        if (channels.count > 12) channels = [channels subarrayWithRange:NSMakeRange(0, 12)];
+        if (!continuation.length) {
+            pendingPages = [NSMutableArray array];
+            pageNumber = 0;
+            tokens = [NSMutableSet set];
+            for (TBChannel *channel in [[TBLibrary shared] subscriptions]) {
+                if (channel.channelId.length) [pendingPages addObject:@{@"channel": channel}];
+            }
+        }
+        if (!pendingPages.count) { TBMain(^{ completion(@[], nil, nil); }); return nil; }
+        NSMutableArray *queue = pendingPages;
+        NSUInteger count = MIN((NSUInteger)6, queue.count);
+        NSArray *pages = [queue subarrayWithRange:NSMakeRange(0, count)];
+        [queue removeObjectsInRange:NSMakeRange(0, count)];
         TBHTTPTask *outer = [[TBHTTPTask alloc] init];
         NSMutableArray *tasks = [NSMutableArray array];
         outer.cancelBlock = ^{ for (TBHTTPTask *t in tasks) [t cancel]; };
         NSMutableArray *perChannel = [NSMutableArray array];
-        for (NSUInteger i = 0; i < channels.count; i++) [perChannel addObject:@[]];
-        __block NSUInteger pending = channels.count;
-        for (NSUInteger i = 0; i < channels.count; i++) {
-            TBChannel *c = channels[i];
-            TBHTTPTask *t = [TBInnertube browse:c.channelId params:TBChannelShortsParams continuation:nil completion:^(NSDictionary *response, NSArray *items, NSString *next, NSError *error) {
+        for (NSUInteger i = 0; i < count; i++) [perChannel addObject:@[]];
+        __block NSUInteger pending = count;
+        for (NSUInteger i = 0; i < count; i++) {
+            NSDictionary *page = pages[i];
+            TBChannel *c = page[@"channel"];
+            NSString *token = page[@"token"];
+            TBHTTPTask *t = [TBInnertube browse:c.channelId params:TBChannelShortsParams continuation:token completion:^(NSDictionary *response, NSArray *items, NSString *next, NSError *error) {
                 if (outer.isCancelled) return;
                 NSMutableArray *shorts = [NSMutableArray array];
                 for (id item in items) {
@@ -83,16 +98,23 @@ static NSString * const TBChannelShortsParams = @"EgZzaG9ydHPyBgUKA5oBAA%3D%3D";
                     v.isShort = YES;
                     if (!v.channelName.length) { v.channelName = c.title; v.channelId = c.channelId; }
                     [shorts addObject:v];
-                    if (shorts.count >= 6) break;
+                }
+                if (!error && next.length && ![tokens containsObject:next]) {
+                    [tokens addObject:next];
+                    [queue addObject:@{@"channel": c, @"token": next}];
                 }
                 perChannel[i] = shorts;
                 if (--pending > 0) return;
                 // interleaved: the newest of every channel first
                 NSMutableArray *merged = [NSMutableArray array];
-                for (NSUInteger round = 0; round < 6; round++) {
+                NSUInteger longest = 0;
+                for (NSArray *list in perChannel) longest = MAX(longest, list.count);
+                for (NSUInteger round = 0; round < longest; round++) {
                     for (NSArray *list in perChannel) if (round < list.count) [merged addObject:list[round]];
                 }
-                completion(merged, nil, nil);
+                TBApplyShortCounts(merged);
+                NSString *more = queue.count ? [NSString stringWithFormat:@"%lu", (unsigned long)++pageNumber] : nil;
+                completion(merged, more, nil);
             }];
             if (t) [tasks addObject:t];
         }

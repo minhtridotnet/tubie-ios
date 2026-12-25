@@ -13,6 +13,7 @@
 + (NSString *)reuseIdentifier;
 + (CGFloat)cardHeightForWidth:(CGFloat)width;
 + (CGFloat)rowHeight;
+@property (nonatomic) BOOL compactHome;
 - (void)setChannelAvatar:(NSString *)url;
 - (void)configureWithVideo:(TBVideo *)video asCard:(BOOL)card;
 - (void)configureWithPlaylist:(TBPlaylist *)playlist asCard:(BOOL)card;

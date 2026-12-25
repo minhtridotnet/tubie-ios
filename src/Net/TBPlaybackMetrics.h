@@ -36,6 +36,38 @@ static inline double TBExtendBuffer(double end, double start, double limit)
     return isfinite(start) && isfinite(limit) && start <= end && limit > end ? limit : end;
 }
 
+// A bounded window of completely delivered segments, in presentation seconds.
+typedef struct { double start, end; } TBMediaSpan;
+typedef struct {
+    TBMediaSpan spans[96];
+    unsigned count, next;
+} TBBufferWindow;
+
+static inline void TBRecordSpan(TBBufferWindow *window, TBMediaSpan span)
+{
+    if (!isfinite(span.start) || !isfinite(span.end) || span.end <= span.start) return;
+    for (unsigned i = 0; i < window->count; i++)
+        if (window->spans[i].start == span.start && window->spans[i].end == span.end) return;
+    window->spans[window->next] = span;
+    window->next = (window->next + 1) % 96;
+    if (window->count < 96) window->count++;
+}
+
+static inline double TBWindowAhead(const TBBufferWindow *window, double position)
+{
+    if (!isfinite(position) || !window->count) return NAN;
+    double end = position;
+    for (unsigned pass = 0; pass < window->count; pass++) {
+        double previous = end;
+        for (unsigned i = 0; i < window->count; i++) {
+            TBMediaSpan span = window->spans[i];
+            if (span.start <= end + 0.001 && span.end > end) end = span.end;
+        }
+        if (end == previous) break;
+    }
+    return end - position;
+}
+
 static inline double TBGraphLevel(double value, double ceiling)
 {
     if (!isfinite(value) || value <= 0 || ceiling <= 0) return 0;

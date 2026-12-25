@@ -60,6 +60,7 @@
         CMTimeRange range = [item.seekableTimeRanges.firstObject CMTimeRangeValue];
         if (CMTIME_IS_NUMERIC(range.start) && CMTimeCompare(range.start, kCMTimeZero) > 0) start = range.start;
     }
+    [[TBMediaProxy shared] resetBufferEstimate];
     [self.player seekToTime:start toleranceBefore:kCMTimeZero toleranceAfter:CMTimeMake(1, 10) completionHandler:^(BOOL finished) {
         TBMain(^{
             TBPlaybackSession *session = weakSelf;
@@ -845,6 +846,7 @@
         return;
     }
     if (item.status == AVPlayerItemStatusReadyToPlay && session.pendingSeek >= 0) {
+        [[TBMediaProxy shared] resetBufferEstimate];
         [player seekToTime:CMTimeMakeWithSeconds(session.pendingSeek, 600)];
         session.pendingSeek = -1;
     }

@@ -223,6 +223,11 @@ static NSDictionary *TBParseAttributes(NSString *list)
 
 + (BOOL)legacyAVCLevelSupported:(NSString *)codecs oldDevice:(BOOL)oldDevice
 {
+    return [self AVCLevelSupported:codecs maximum:oldDevice ? 31 : 41];
+}
+
++ (BOOL)AVCLevelSupported:(NSString *)codecs maximum:(NSInteger)maximum
+{
     for (NSString *raw in [codecs componentsSeparatedByString:@","]) {
         NSString *codec = [[raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
         if (![codec hasPrefix:@"avc1."]) continue;
@@ -230,7 +235,7 @@ static NSDictionary *TBParseAttributes(NSString *list)
         if (hex.length != 6) continue; // no usable explicit level; the resolution/fps checks still apply
         unsigned int value = 0;
         NSScanner *scanner = [NSScanner scannerWithString:hex];
-        if ([scanner scanHexInt:&value] && [scanner isAtEnd] && (value & 0xff) > (oldDevice ? 31 : 41)) return NO;
+        if ([scanner scanHexInt:&value] && [scanner isAtEnd] && (value & 0xff) > (unsigned int)maximum) return NO;
     }
     return YES;
 }

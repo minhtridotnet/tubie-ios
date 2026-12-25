@@ -428,7 +428,11 @@
 "Paused" = "Paused";
 "Ended" = "Ended";
 "Log file" = "Log file";
-"Loudness" = "Loudness";
+"No compatible video quality is available." = "No compatible video quality is available.";
+"Memory" = "Memory";
+"Volume / Loudness" = "Volume / Loudness";
+"Maximum: %dp%d. Automatic: up to %dp%d." = "Maximum: %dp%d. Automatic: up to %dp%d.";
+"Swipe up on the video to enter fullscreen. Swipe down in fullscreen to exit." = "Swipe up on the video to enter fullscreen. Swipe down in fullscreen to exit.";
 "Buffering" = "Buffering";
 "Viewport / Frames" = "Viewport / Frames";
 "Current / Optimal" = "Current / Optimal";

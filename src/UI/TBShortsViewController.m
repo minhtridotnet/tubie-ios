@@ -7,6 +7,7 @@
 #import "TBMediaProxy.h"
 #import "TBImageLoader.h"
 #import "TBSettings.h"
+#import "TBShortMetadata.h"
 #import "TBMiniPlayer.h"
 #import "TBTheme.h"
 #import "TBUtils.h"
@@ -358,7 +359,8 @@ static void *TBShortSizeContext = &TBShortSizeContext;
     self.titleLabel.text = video.title ?: @"";
     if (self.visible) TBUpdateNowPlaying(video, self);
     [self.channelButton setTitle:video.channelName.length ? [@"@ " stringByAppendingString:video.channelName] : @"" forState:UIControlStateNormal];
-    self.viewsLabel.text = video.viewsText ?: @"";
+    self.viewsLabel.text = video.viewsText.length ? video.viewsText : (video.viewCount > 0 ?
+        [NSString stringWithFormat:L(@"%@ views"), [TBUtils formatCount:(NSInteger)MIN(video.viewCount, (long long)NSIntegerMax)]] : @"");
     self.counterLabel.text = self.videos.count > 1 ? [NSString stringWithFormat:@"%lu / %lu", (unsigned long)self.index + 1, (unsigned long)self.videos.count] : @"";
     [self.view setNeedsLayout];
     // the poster while the video loads (the upright picture; not every short has one)
@@ -388,9 +390,10 @@ static void *TBShortSizeContext = &TBShortSizeContext;
         if (source.info.channelId.length) video.channelId = source.info.channelId;
         if (s.visible) TBUpdateNowPlaying(video, s);
         if (!video.viewsText.length && source.info.viewCount > 0) { video.viewsText = [NSString stringWithFormat:L(@"%@ views"), [TBUtils formatCount:(NSInteger)MIN(source.info.viewCount, (long long)NSIntegerMax)]]; s.viewsLabel.text = video.viewsText; }
+        TBApplyShortCounts(@[video]);
         [s.view setNeedsLayout];
         NSString *title = nil;
-        NSURL *url = [TBPlayback playerURLForSource:source quality:@"720" chosen:NULL title:&title];
+        NSURL *url = [TBPlayback playerURLForSource:source quality:[TBSettings preferredQuality] chosen:NULL title:&title];
         if (!url) { [s showMessage:L(@"This short cannot be played.")]; return; }
         TBPlaybackLog(@"Short %@: %@ (%@)", video.videoId, title, source.isRemuxed ? @"DASH remux" : (source.hasHLS ? @"HLS" : @"MP4"));
         [s loadItemWithURL:url];
@@ -534,7 +537,7 @@ static void *TBShortSizeContext = &TBShortSizeContext;
         s.loadTask = nil;
         if (!source) { [s showMessage:L(@"This short cannot be played.")]; return; }
         s.currentSource = source;
-        NSURL *url = [TBPlayback playerURLForSource:source quality:@"720" chosen:NULL title:NULL];
+        NSURL *url = [TBPlayback playerURLForSource:source quality:[TBSettings preferredQuality] chosen:NULL title:NULL];
         if (url) { [s loadItemWithURL:url]; [s preloadNext]; }
         else [s showMessage:L(@"This short cannot be played.")];
     }];

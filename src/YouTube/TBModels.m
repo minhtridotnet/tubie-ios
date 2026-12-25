@@ -264,7 +264,7 @@ long long TBNumberFromText(NSString *text)
     if (!self.videoId.length) return self.thumbnailURL;
     if ([TBSettings thumbnailQuality] == 0) width = MIN(width, 320);
     else if ([TBSettings thumbnailQuality] == 1) width = MIN(width, 480);
-    NSString *name = width <= 320 ? @"mqdefault" : (width <= 480 ? @"hqdefault" : (width <= 640 ? @"sddefault" : @"hq720"));
+    NSString *name = width <= 120 ? @"default" : (width <= 320 ? @"mqdefault" : (width <= 480 ? @"hqdefault" : (width <= 640 ? @"sddefault" : @"hq720")));
     return [NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/%@.jpg", self.videoId, name];
 }
 
@@ -294,6 +294,7 @@ long long TBNumberFromText(NSString *text)
     if (self.lengthSeconds > 0) d[@"length"] = @(self.lengthSeconds);
     if (self.lengthText) d[@"lengthText"] = self.lengthText;
     if (self.viewsText) d[@"viewsText"] = self.viewsText;
+    if (self.viewCount > 0) d[@"viewCount"] = @(self.viewCount);
     if (self.publishedText) d[@"publishedText"] = self.publishedText;
     if (self.publishedAt) d[@"publishedAt"] = self.publishedAt;
     if (self.watchedAt) d[@"watchedAt"] = self.watchedAt;
@@ -317,6 +318,7 @@ long long TBNumberFromText(NSString *text)
     v.lengthSeconds = TBDbl(d[@"length"]);
     v.lengthText = TBStr(d[@"lengthText"]);
     v.viewsText = TBStr(d[@"viewsText"]);
+    v.viewCount = [d[@"viewCount"] longLongValue];
     v.publishedText = TBStr(d[@"publishedText"]);
     v.publishedAt = [d[@"publishedAt"] isKindOfClass:[NSDate class]] ? d[@"publishedAt"] : nil;
     v.watchedAt = [d[@"watchedAt"] isKindOfClass:[NSDate class]] ? d[@"watchedAt"] : nil;

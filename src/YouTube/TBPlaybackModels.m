@@ -1,4 +1,5 @@
 #import "TBPlayback.h"
+#import "TBShortMetadata.h"
 #import <math.h>
 #import <TargetConditionals.h>
 #if TARGET_OS_IPHONE
@@ -18,6 +19,29 @@ NSString *TBRecordingVariantKey(NSString *sourceKey, TBVariant *variant)
     if (variant.dash.itag > 0) return [sourceKey stringByAppendingFormat:@":itag:%ld", (long)variant.dash.itag];
     return [sourceKey stringByAppendingFormat:@":%ldx%ld:%.2f:%@:%@", (long)variant.width, (long)variant.height,
             variant.frameRate, variant.codecs ?: @"", variant.audioGroup ?: @""];
+}
+
+// Keep known counts across pages and between the two Shorts sources.
+void TBApplyShortCounts(NSArray *items)
+{
+    static NSCache *counts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        counts = [[NSCache alloc] init];
+        counts.countLimit = 300;
+    });
+    for (TBVideo *video in items) {
+        if (!video.videoId.length) continue;
+        if (video.viewsText.length || video.viewCount > 0) {
+            [counts setObject:@[video.viewsText ?: @"", @(video.viewCount)] forKey:video.videoId];
+        } else {
+            NSArray *cached = [counts objectForKey:video.videoId];
+            if (cached.count == 2) {
+                video.viewsText = cached.firstObject;
+                video.viewCount = [cached.lastObject longLongValue];
+            }
+        }
+    }
 }
 
 @implementation TBDashFormat
@@ -202,7 +226,9 @@ static NSString *TBAudioLanguage(id track)
 
 - (NSString *)qualityKey
 {
-    return [NSString stringWithFormat:@"%ld", (long)[self qualityLines]];
+    NSInteger lines = [self qualityLines];
+    if (lines < 720 && self.frameRate <= 30.5) return [NSString stringWithFormat:@"%ld", (long)lines];
+    return [NSString stringWithFormat:@"%ldp%d", (long)lines, self.frameRate > 30.5 ? 60 : 30];
 }
 
 @end
