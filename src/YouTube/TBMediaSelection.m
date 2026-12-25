@@ -47,6 +47,27 @@ static NSDictionary *TBParseAttributes(NSString *list)
 
 @implementation TBMediaSelection
 
+// Retain the full hardware-compatible ladder for the manual menu. Only probe eligible renditions.
++ (NSArray *)orderedVariants:(NSArray *)variants quality:(NSString *)quality policy:(TBQualityPolicy)policy
+{
+    int preferred = quality.intValue;
+    BOOL limit30 = [quality hasSuffix:@"p30"];
+    NSMutableArray *eligible = [NSMutableArray array];
+    for (TBVariant *v in variants) {
+        NSInteger lines = [v qualityLines];
+        if (!TBQualityMatches(policy, (int)lines, v.frameRate, preferred, limit30)) continue;
+        [eligible addObject:v];
+    }
+    [eligible sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
+        if (a.audioRank != b.audioRank) return a.audioRank > b.audioRank ? NSOrderedAscending : NSOrderedDescending;
+        if ([a qualityLines] != [b qualityLines]) return [a qualityLines] > [b qualityLines] ? NSOrderedAscending : NSOrderedDescending;
+        if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
+        if (a.legacyValidated != b.legacyValidated) return a.legacyValidated ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    return eligible;
+}
+
 + (TBAudioRank)audioRankForTrack:(NSDictionary *)track
 {
     if (![track isKindOfClass:[NSDictionary class]]) return TBAudioUnknown;

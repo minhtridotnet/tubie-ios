@@ -5,8 +5,8 @@
 #import "TBMediaSelection.h"
 #import <math.h>
 #import <TargetConditionals.h>
-#if TARGET_OS_IPHONE
 #import "TBSettings.h"
+#if TARGET_OS_IPHONE
 #import "TBCommon.h"
 #endif
 
@@ -39,7 +39,10 @@ typedef NS_ENUM(NSInteger, TBHLSFailureAction) {
 @property (nonatomic) BOOL seekingOriginal;
 @property (nonatomic) TBAudioRank minimumAudioRank;
 @property (nonatomic, copy) NSSet *failedSelections;
-@property (nonatomic, strong) TBPlaybackSource *deferredAudioSource;
+@property (nonatomic, strong) TBPlaybackSource *deferredSource;
+@property (nonatomic, copy) NSString *quality;
+@property (nonatomic) NSInteger deferredHeight;
+@property (nonatomic) double deferredRate;
 @property (nonatomic) NSUInteger clientIndex;
 @property (nonatomic) TBClient longVideoClient;
 @property (nonatomic, strong) TBPlayerInfo *triedLongHLS;
@@ -146,6 +149,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     request.source = [[TBPlaybackSource alloc] init];
     request.preferProgressive = preferProgressive;
     request.mp4Only = mp4Only;
+    request.quality = [TBSettings preferredQuality];
     request.knownLive = live;
     request.archiveDashInfos = [NSMutableArray array];
     if (recordingOnly) [request beginRecordingLookup];
@@ -225,7 +229,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     if (self.recordingOnly) return;
     self.recordingOnly = YES;
     self.knownLive = NO;
-    if (self.deferredAudioSource.isLive) self.deferredAudioSource = nil;
+    if (self.deferredSource.isLive) self.deferredSource = nil;
     if (self.dashInfo) [self.archiveDashInfos addObject:self.dashInfo];
     self.nativeRemuxAllowed = NO;
     for (NSNumber *client in @[@(TBClientAndroid), @(TBClientIOS)]) {
@@ -240,8 +244,26 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
     self.source.audioRank = rank;
     self.source.selectionKey = key;
     if (rank < TBAudioUnknown || (rank < TBAudioOriginal && self.source.info.hasAlternativeAudio)) self.seekingOriginal = YES;
-    if (self.seekingOriginal && rank < TBAudioOriginal) {
-        if (!self.deferredAudioSource || rank > self.deferredAudioSource.audioRank) self.deferredAudioSource = self.source;
+    // A direct MP4 can arrive before the same client's HD ladder. Keep it as a
+    // fallback for an explicit 1080p request while checking HLS and adaptive formats.
+    BOOL preferHD = self.quality.integerValue >= 1080 && !self.mp4Only && !self.preferProgressive &&
+                    !self.recordingOnly && !self.source.isLive;
+    NSInteger height = self.source.progressiveHeight;
+    double rate = 0;
+    if (preferHD && self.source.variants.count) {
+        TBVariant *best = [TBPlayback variantFrom:self.source.variants forQuality:self.quality];
+        height = [best qualityLines];
+        rate = best.frameRate;
+    }
+    BOOL seekingHD = preferHD && (height < 720 || (height == 720 && rate <= 30.5));
+    if ((self.seekingOriginal && rank < TBAudioOriginal) || seekingHD) {
+        BOOL betterVideo = height > self.deferredHeight || (height == self.deferredHeight && rate > self.deferredRate);
+        if (!self.deferredSource || rank > self.deferredSource.audioRank ||
+            (rank == self.deferredSource.audioRank && betterVideo)) {
+            self.deferredSource = self.source;
+            self.deferredHeight = height;
+            self.deferredRate = rate;
+        }
         self.source = [[TBPlaybackSource alloc] init];
         return NO;
     }
@@ -273,7 +295,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 - (BOOL)acceptRemuxInfo:(TBPlayerInfo *)info variants:(NSArray *)variants key:(NSString *)key
 {
 #if TARGET_OS_IPHONE
-    if (![TBPlayback variantFrom:variants forQuality:[TBSettings preferredQuality]]) return NO;
+    if (![TBPlayback variantFrom:variants forQuality:self.quality]) return NO;
 #endif
     [self useInfo:info];
     self.source.variants = variants;
@@ -350,7 +372,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
 
 - (void)finishError
 {
-    TBPlaybackSource *deferred = self.deferredAudioSource;
+    TBPlaybackSource *deferred = self.deferredSource;
     if (deferred && (!self.recordingOnly || (!deferred.isLive && deferred.info.liveBroadcastEnded))) {
         [self finish:deferred error:nil];
         return;
@@ -389,7 +411,7 @@ static BOOL TBIndexedRecordingFormat(TBDashFormat *format, NSTimeInterval durati
         self.inner = nil;
         variants = [self remainingRecordingVariants:variants key:key];
 #if TARGET_OS_IPHONE
-        if (![TBPlayback variantFrom:variants forQuality:[TBSettings preferredQuality]]) {
+        if (![TBPlayback variantFrom:variants forQuality:self.quality]) {
             variants = nil;
             if (!error) error = TBMakeError(TBErrorAPI, L(@"No compatible video quality is available."));
         }

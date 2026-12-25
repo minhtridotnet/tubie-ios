@@ -21,8 +21,10 @@ static void CheckQualityPolicy(void)
         {"iPhone3,1", 640, 960, 720, 480, 30}, {"iPod4,1", 960, 640, 720, 480, 30},
         {"iPad1,1", 1024, 768, 720, 720, 30}, {"iPhone4,1", 640, 960, 1080, 720, 30},
         {"iPod5,1", 640, 1136, 1080, 720, 30}, {"iPad2,5", 768, 1024, 1080, 720, 30},
-        {"iPad3,1", 1536, 2048, 1080, 1080, 30}, {"iPad3,4", 2048, 1536, 1080, 1080, 60},
-        {"iPhone5,1", 1136, 640, 1080, 720, 60}, {"iPhone8,2", 1242, 2208, 1080, 1080, 60}
+        {"iPad3,1", 1536, 2048, 1080, 1080, 30}, {"iPad3,4", 2048, 1536, 1080, 1080, 30},
+        {"iPad3,5", 1536, 2048, 1080, 1080, 30}, {"iPad3,6", 1536, 2048, 1080, 1080, 30},
+        {"iPad4,4", 1536, 2048, 1080, 1080, 60}, {"iPhone6,1", 640, 1136, 1080, 720, 60},
+        {"iPhone5,1", 1136, 640, 1080, 720, 30}, {"iPhone5,3", 640, 1136, 1080, 720, 30}, {"iPhone8,2", 1242, 2208, 1080, 1080, 60}
     };
     for (unsigned i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
         TBQualityPolicy limit = TBQualityForDevice(devices[i].model, devices[i].width, devices[i].height);
@@ -31,7 +33,23 @@ static void CheckQualityPolicy(void)
         NSCAssert(!TBQualityAllows(limit, limit.maximum, devices[i].fps + 1, 0), @"Reject excessive frame rates");
         NSCAssert(!TBQualityMatches(limit, limit.automatic + 1, 30, 0, 0), @"Auto must try another source");
     }
-    TBQualityPolicy phone = TBQualityForDevice("iPhone5,1", 640, 1136);
+    TBQualityPolicy a6 = TBQualityForDevice("iPad3,4", 2048, 1536);
+    NSCAssert(!TBQualityMatches(a6, 1080, 59.94, 1080, 0) && TBQualityMatches(a6, 1080, 30, 1080, 1), @"A6X 1080p limit");
+    NSCAssert(TBQualityMatches(a6, 720, 59.94, 1080, 1) && TBQualityMatches(a6, 720, 60, 1080, 0), @"1080p30 falls back to 720p60");
+    NSMutableArray *ladder = [NSMutableArray array];
+    for (NSNumber *lines in @[@480, @720, @1080]) {
+        TBVariant *variant = [[TBVariant alloc] init];
+        variant.width = lines.integerValue * 16 / 9;
+        variant.height = lines.integerValue;
+        variant.frameRate = lines.integerValue == 480 ? 30 : 60;
+        [ladder addObject:variant];
+    }
+    TBVariant *fallback = [TBMediaSelection orderedVariants:ladder quality:@"1080p30" policy:a6].firstObject;
+    NSCAssert([[fallback title] isEqualToString:@"720p60"], @"Prefer 720p60 to 480p when 1080p60 is unsupported");
+    TBVariant *fullHD = ladder.lastObject;
+    fullHD.frameRate = 30;
+    NSCAssert([TBMediaSelection orderedVariants:ladder quality:@"1080p30" policy:a6].firstObject == fullHD, @"Keep supported 1080p30");
+    TBQualityPolicy phone = TBQualityForDevice("iPhone6,1", 640, 1136);
     NSCAssert(TBQualityMatches(phone, 720, 59.94, 720, 0) && !TBQualityMatches(phone, 720, 60, 720, 1), @"Height-only and explicit 30 fps preferences");
     NSCAssert(TBQualityMatches(phone, 1080, 60, 1080, 0) && !TBQualityMatches(phone, 1080, 60, 0, 0), @"Manual above Auto");
     NSCAssert([TBMediaSelection AVCLevelSupported:@"avc1.64002a" maximum:42] && ![TBMediaSelection AVCLevelSupported:@"avc1.64002a" maximum:41], @"AVC 4.2");

@@ -42,7 +42,7 @@ The local media proxy provides modern TLS and converts H.264/AAC adaptive MP4 fr
 
 ### Quality and speed
 
-The player offers compatible H.264 qualities up to the device's decoder limits. Auto selects up to 360p on the iPhone 3GS and iPod touch 3, 480p on the iPhone 4 and iPod touch 4, and 720p on the iPad 1. A5 devices support 1080p30 and A6 or newer support 1080p60. Auto caps small A5 screens and 640×1136 A6 or newer screens at 720p60. Native HLS and live streams are also supported. Without a working resolver, fallback availability depends on the formats YouTube supplies.
+The player offers compatible H.264 qualities up to the device's decoder limits. Auto selects up to 360p on the iPhone 3GS and iPod touch 3, 480p on the iPhone 4 and iPod touch 4, and 720p on the iPad 1. A5 and A6 devices support 1080p30 or 720p60. A7 and newer support 1080p60. Auto caps small A5 screens and 640×1136 A6 or newer screens at 720p60. When 1080p is selected, Tubie checks for 720p60 before falling back to standard definition. Native HLS and live streams are also supported. Without a working resolver, fallback availability depends on the formats YouTube supplies.
 
 On iOS 6, changing HLS speed requires a progressive MP4 fallback, when available; it can reload the stream and reduce quality. Modern devices change playback speed directly.
 

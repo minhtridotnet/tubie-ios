@@ -5,6 +5,8 @@
 #import <Foundation/Foundation.h>
 #import "TBPlaybackRequest.h"
 #import "TBInnertube.h"
+#import "TBSettings.h"
+#import "TBMediaSelection.h"
 
 // Exercise the real playback coordinator after its initiating stack has returned. Only the network
 // and playback-format helpers are replaced; even cancelled requests can deliver a late callback.
@@ -28,6 +30,11 @@ static NSMutableDictionary *playerInfos;
 static NSDictionary *resolverReply;
 static NSInteger headStatus;
 static BOOL synchronousFirstPlayer;
+static NSString *fixtureQuality;
+
+@implementation TBSettings
++ (NSString *)preferredQuality { return fixtureQuality; }
+@end
 
 static TBHTTPTask *TBFixtureEnqueue(NSString *label, dispatch_block_t callback)
 {
@@ -54,6 +61,7 @@ static void Reset(void)
     resolverReply = nil;
     headStatus = 200;
     synchronousFirstPlayer = NO;
+    fixtureQuality = @"auto";
 }
 
 @implementation TBVideo
@@ -108,10 +116,18 @@ static TBVideo *QueueVideo(NSString *videoId)
 @end
 
 @implementation TBPlayback
++ (TBVariant *)variantFrom:(NSArray *)variants forQuality:(NSString *)quality
+{
+    TBQualityPolicy policy = TBQualityForDevice("iPad3,4", 2048, 1536);
+    return [TBMediaSelection orderedVariants:variants quality:quality policy:policy].firstObject;
+}
 + (TBHTTPTask *)fetchMaster:(NSString *)url userAgent:(NSString *)agent recording:(BOOL)recording duration:(NSTimeInterval)duration completion:(void (^)(NSArray *, NSArray *, NSError *))completion
 {
     BOOL success = [url hasSuffix:@"good.m3u8"] || (!recording && [url hasSuffix:@"partial.m3u8"]);
     TBVariant *variant = [[TBVariant alloc] init];
+    variant.width = 1280;
+    variant.height = 720;
+    variant.frameRate = 60;
     if (recording) variant.recordingDuration = duration > 0 ? duration : 3600;
     return TBFixtureEnqueue(@"HLS", ^{ completion(success ? @[variant] : @[], @[], nil); });
 }
@@ -215,6 +231,26 @@ int main(void)
         while (pending.count) Deliver();
         NSCAssert(completions == 1 && !outer.cancelBlock, @"Finish exactly once and release the cancellation closure");
 
+        for (NSString *manifest in @[@"good.m3u8", @"bad.m3u8"]) {
+            Reset();
+            fixtureQuality = @"1080p30";
+            TBPlayerInfo *mixed = Info(@"https://media.example/sd.mp4", [@"https://media.example/" stringByAppendingString:manifest]);
+            mixed.progressiveHeight = [manifest hasPrefix:@"good"] ? 480 : 720;
+            playerInfos[clients[0]] = mixed;
+            completions = 0;
+            outer = [TBPlaybackRequest startVideo:@"test" clients:@[clients[0]] resolverURL:nil preferProgressive:NO mp4Only:NO forceResolver:NO completion:^(TBPlaybackSource *source, NSError *error) {
+                completions++;
+                NSCAssert(!error, @"A usable SD fallback must survive a failed HD lookup");
+                if ([manifest hasPrefix:@"good"]) {
+                    TBVariant *selected = [TBPlayback variantFrom:source.variants forQuality:fixtureQuality];
+                    NSCAssert([[selected title] isEqualToString:@"720p60"], @"Prefer HD over a working 480p MP4");
+                } else {
+                    NSCAssert(!source.hasHLS && source.progressiveHeight == 720, @"Retain the MP4 when HD fails");
+                }
+            }];
+            while (pending.count) Deliver();
+            NSCAssert(completions == 1 && issued.count == 3, @"Try HD once and finish");
+        }
         Reset();
         for (NSNumber *duration in @[@3600, @10800, @17285]) {
             Reset();

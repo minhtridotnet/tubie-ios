@@ -10,28 +10,6 @@
 #import "TBUtils.h"
 #import "TBCommon.h"
 
-// Retain the full hardware-compatible ladder for the manual menu. Only probe eligible renditions.
-static NSArray *TBOrderedVariants(NSArray *variants, NSString *quality)
-{
-    int preferred = quality.intValue;
-    BOOL limit30 = [quality hasSuffix:@"p30"];
-    TBQualityPolicy policy = [TBSettings qualityPolicy];
-    NSMutableArray *eligible = [NSMutableArray array];
-    for (TBVariant *v in variants) {
-        NSInteger lines = [v qualityLines];
-        if (!TBQualityMatches(policy, (int)lines, v.frameRate, preferred, limit30)) continue;
-        [eligible addObject:v];
-    }
-    [eligible sortUsingComparator:^NSComparisonResult(TBVariant *a, TBVariant *b) {
-        if (a.audioRank != b.audioRank) return a.audioRank > b.audioRank ? NSOrderedAscending : NSOrderedDescending;
-        if ([a qualityLines] != [b qualityLines]) return [a qualityLines] > [b qualityLines] ? NSOrderedAscending : NSOrderedDescending;
-        if (a.frameRate != b.frameRate) return a.frameRate > b.frameRate ? NSOrderedAscending : NSOrderedDescending;
-        if (a.legacyValidated != b.legacyValidated) return a.legacyValidated ? NSOrderedAscending : NSOrderedDescending;
-        return NSOrderedSame;
-    }];
-    return eligible;
-}
-
 // Validate the first compatible rendition and audio group for legacy devices or finished broadcasts.
 // Other qualities are checked by the media proxy when selected, avoiding a request for every rendition.
 @interface TBHLSFetch : NSObject
@@ -134,7 +112,7 @@ static NSArray *TBOrderedVariants(NSArray *variants, NSString *quality)
         }
         self.audio = audio;
         self.variants = playable;
-        self.probes = TBOrderedVariants(playable, [TBSettings preferredQuality]);
+        self.probes = [TBMediaSelection orderedVariants:playable quality:[TBSettings preferredQuality] policy:[TBSettings qualityPolicy]];
         if (!self.recording && self.expectedDuration < 3600 && (![UIDevice currentDevice].systemVersion.length || [UIDevice currentDevice].systemVersion.integerValue >= 10)) {
             if (self.probes.count) [self select:self.probes.firstObject];
             else [self finish:nil audio:nil error:[TBPlayback badPlaylistError]];
@@ -423,7 +401,7 @@ static NSArray *TBOrderedVariants(NSArray *variants, NSString *quality)
 {
     TBHTTPTask *task = [[TBHTTPTask alloc] init];
     TBMediaProxy *proxy = [TBMediaProxy shared];
-    NSArray *ordered = TBOrderedVariants(variants, [TBSettings preferredQuality]);
+    NSArray *ordered = [TBMediaSelection orderedVariants:variants quality:[TBSettings preferredQuality] policy:[TBSettings qualityPolicy]];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         @autoreleasepool {
             if (task.isCancelled) return;
@@ -470,7 +448,7 @@ static NSArray *TBOrderedVariants(NSArray *variants, NSString *quality)
 
 + (TBVariant *)variantFrom:(NSArray *)variants forQuality:(NSString *)quality
 {
-    return TBOrderedVariants(variants, quality).firstObject;
+    return [TBMediaSelection orderedVariants:variants quality:quality policy:[TBSettings qualityPolicy]].firstObject;
 }
 
 + (NSString *)masterPlaylistForVariants:(NSArray *)variants audio:(NSArray *)audio startingWith:(TBVariant *)first

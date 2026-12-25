@@ -2,6 +2,8 @@
 
 ## 0.5.12 (25/12/2026)
 
+- Limit A6 and A6X playback to 1080p30 or 720p60. Prefer 720p60 over SD when a 1080p request needs a fallback.
+
 - Extend the universal rootful package to iOS 14 and add launch images for larger iPhones and iPads.
 - Separate automatic and manual resolution limits by device. Show the active Auto resolution and offer separate frame rates.
 - Add fullscreen swipes when volume and brightness gestures are off. Rotate the replay arrow clockwise.

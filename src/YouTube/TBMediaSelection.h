@@ -1,7 +1,9 @@
 #import "TBModels.h"
+#import "TBQualityPolicy.h"
 
 // Shared, Foundation-only rules for native, resolver and HLS media.
 @interface TBMediaSelection : NSObject
++ (NSArray *)orderedVariants:(NSArray *)variants quality:(NSString *)quality policy:(TBQualityPolicy)policy;
 + (TBAudioRank)audioRankForTrack:(NSDictionary *)track;
 + (NSDictionary *)audioRanksForFormats:(NSArray *)formats;
 + (TBAudioRank)audioRankForFormat:(NSDictionary *)format trackRanks:(NSDictionary *)ranks;

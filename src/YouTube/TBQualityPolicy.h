@@ -29,7 +29,10 @@ static inline TBQualityPolicy TBQualityForDevice(const char *model, int width, i
                     (shortSide == 768 && longSide == 1024);
         return (TBQualityPolicy){1080, small ? 720 : 1080, 60, 41};
     }
-    return (TBQualityPolicy){1080, shortSide == 640 && longSide == 1136 ? 720 : 1080, 60, 42};
+    // iPhone 5/5c (A6) and iPad 4 (A6X) support 720p60, but only 30 fps at 1080p.
+    int a6 = !strncmp(model, "iPhone5,", 8) || !strncmp(model, "iPad3,4", 7) ||
+             !strncmp(model, "iPad3,5", 7) || !strncmp(model, "iPad3,6", 7);
+    return (TBQualityPolicy){1080, shortSide == 640 && longSide == 1136 ? 720 : 1080, 60, a6 ? 41 : 42};
 }
 
 static inline int TBQualityAllows(TBQualityPolicy policy, int lines, double fps, int automatic)
@@ -41,8 +44,9 @@ static inline int TBQualityAllows(TBQualityPolicy policy, int lines, double fps,
 
 static inline int TBQualityMatches(TBQualityPolicy policy, int lines, double fps, int preferred, int limit30)
 {
+    // A manual frame-rate choice applies only at its requested height.
     return TBQualityAllows(policy, lines, fps, preferred <= 0) &&
-        (preferred <= 0 || (lines <= preferred && (!limit30 || fps <= 30.5)));
+        (preferred <= 0 || lines < preferred || (lines == preferred && (!limit30 || fps <= 30.5)));
 }
 
 #endif
